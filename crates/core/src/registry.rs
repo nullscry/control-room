@@ -23,6 +23,8 @@ pub struct Host {
     pub id: String,
     pub name: String,
     pub ssh: Option<String>,
+    /// Hostname of the machine this entry is for. Unset means shown everywhere.
+    pub machine: Option<String>,
     pub web: Option<String>,
     #[serde(default)]
     pub disks: Vec<String>,
@@ -152,6 +154,17 @@ impl Registry {
         Ok(registry)
     }
 
+    /// Keeps only the hosts meant for `machine`, along with their entries.
+    pub fn for_machine(mut self, machine: &str) -> Self {
+        self.hosts.retain(|h| h.machine.as_deref().is_none_or(|m| m == machine));
+        let ids: Vec<String> = self.hosts.iter().map(|h| h.id.clone()).collect();
+        let kept = |id: &String| ids.contains(id);
+        self.services.retain(|s| kept(&s.host));
+        self.actions.retain(|a| kept(&a.host));
+        self.checks.retain(|c| kept(&c.host));
+        self
+    }
+
     pub fn path() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -159,15 +172,17 @@ impl Registry {
         Some(base.join("control-room/registry.toml"))
     }
 
-    /// Loads the user's registry, or the built-in one if none exists.
+    /// Loads the user's registry, or the built-in one if none exists, for this machine.
     pub fn load() -> Result<Self, String> {
-        match Self::path().filter(|p| p.exists()) {
+        let registry = match Self::path().filter(|p| p.exists()) {
             Some(path) => {
                 let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+                Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?
             }
-            None => Self::parse(DEFAULT_REGISTRY),
-        }
+            None => Self::parse(DEFAULT_REGISTRY)?,
+        };
+        let machine = std::fs::read_to_string("/proc/sys/kernel/hostname").map_err(|e| e.to_string())?;
+        Ok(registry.for_machine(machine.trim()))
     }
 }
 
@@ -178,8 +193,27 @@ mod tests {
     #[test]
     fn default_registry_is_valid() {
         let r = Registry::parse(DEFAULT_REGISTRY).unwrap();
-        assert_eq!(r.hosts.len(), 2);
+        assert_eq!(r.hosts.len(), 3);
         assert!(r.services.iter().all(|s| !is_private(&s.unit)));
+    }
+
+    #[test]
+    fn each_machine_sees_itself_and_homeserver() {
+        for (machine, local) in [("my-desktop", "desktop"), ("my-laptop", "laptop")] {
+            let r = Registry::parse(DEFAULT_REGISTRY).unwrap().for_machine(machine);
+            let ids: Vec<&str> = r.hosts.iter().map(|h| h.id.as_str()).collect();
+            assert_eq!(ids, [local, "homeserver"]);
+            assert!(r.services.iter().all(|s| s.host == local || s.host == "homeserver"));
+            assert!(r.actions.iter().any(|a| a.host == local && a.name == "Back up to HDD"));
+            assert!(r.checks.iter().any(|c| c.host == local && c.name == "HDD backup"));
+        }
+    }
+
+    #[test]
+    fn unknown_machine_keeps_only_shared_hosts() {
+        let r = Registry::parse(DEFAULT_REGISTRY).unwrap().for_machine("elsewhere");
+        assert_eq!(r.hosts.len(), 1);
+        assert_eq!(r.hosts[0].id, "homeserver");
     }
 
     #[test]
