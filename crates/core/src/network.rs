@@ -298,6 +298,60 @@ pub fn store_path() -> Option<PathBuf> {
     state_dir().map(|dir| dir.join("devices.json"))
 }
 
+/// Custom names shared between PCs through a private Syncthing folder.
+/// Scan data stays per machine because each PC sees the network differently.
+pub fn names_path(store: &Path) -> PathBuf {
+    let shared = if store_path().as_deref() == Some(store) {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .map(|data| data.join("control-room-shared"))
+    } else {
+        None
+    };
+    shared
+        .unwrap_or_else(|| store.parent().unwrap_or(Path::new(".")).join("shared"))
+        .join("device-names.json")
+}
+
+fn read_names(path: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| "The shared device names file is damaged".to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn write_names(path: &Path, names: &BTreeMap<String, String>) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let data = serde_json::to_vec_pretty(names).map_err(|e| e.to_string())?;
+    // Syncthing ignores this temporary name.
+    let temp = path.with_file_name(".syncthing.device-names.json.tmp");
+    let mut file = File::options()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
+    file.write_all(&data).and_then(|()| file.sync_all()).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, path).map_err(|e| e.to_string())
+}
+
+/// The shared list decides every custom name once it exists.
+fn apply_names(store: &mut DeviceStore, names: &BTreeMap<String, String>) {
+    for (mac, device) in &mut store.devices {
+        device.name = names.get(mac).cloned();
+        if device.name.is_some() {
+            device.acknowledged = true;
+            device.notified = true;
+        }
+    }
+}
+
 /// Read-modify-write under a file lock, shared with the daily notifier.
 pub fn with_store<T>(path: &Path, change: impl FnOnce(&mut DeviceStore) -> T) -> Result<T, String> {
     if let Some(dir) = path.parent() {
@@ -374,8 +428,14 @@ pub fn scan(
     let macs: Vec<String> = raw.neighbors.iter().map(|(_, mac, _)| mac.clone()).chain([raw.mac.clone()]).collect();
     let vendors = lookup_vendors(Path::new(OUI_FILE), &macs);
     let now = unix_now();
+    // A damaged or missing shared list leaves this PC's own names in place.
+    let shared = read_names(&names_path(path)).ok().flatten();
     let (report, alerts) = with_store(path, |store| {
-        let alerts = merge(store, &raw, &vendors, now);
+        let mut alerts = merge(store, &raw, &vendors, now);
+        if let Some(names) = &shared {
+            apply_names(store, names);
+            alerts.retain(|mac| !names.contains_key(mac));
+        }
         (build_report(store, &raw, labels, now), alerts)
     })?;
     let new = report.devices.iter().filter(|d| alerts.contains(&d.mac)).cloned().collect();
@@ -383,13 +443,25 @@ pub fn scan(
 }
 
 pub fn rename(path: &Path, mac: &str, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    let new_name = (!name.is_empty()).then(|| name.to_string());
+    let shared_file = names_path(path);
     with_store(path, |store| {
-        if let Some(device) = store.devices.get_mut(mac) {
-            let name = name.trim();
-            device.name = (!name.is_empty()).then(|| name.to_string());
-            device.acknowledged = true;
+        let Some(device) = store.devices.get_mut(mac) else { return Ok(()) };
+        device.name = new_name.clone();
+        device.acknowledged = true;
+        if !shared_file.parent().is_some_and(Path::is_dir) {
+            return Ok(());
         }
-    })
+        let mut names = read_names(&shared_file)?.unwrap_or_else(|| {
+            store.devices.iter().filter_map(|(m, d)| Some((m.clone(), d.name.clone()?))).collect()
+        });
+        match &new_name {
+            Some(value) => names.insert(mac.to_string(), value.clone()),
+            None => names.remove(mac),
+        };
+        write_names(&shared_file, &names)
+    })?
 }
 
 pub fn acknowledge(path: &Path, mac: &str) -> Result<(), String> {
@@ -466,6 +538,41 @@ mod tests {
     fn private_mac_detection() {
         assert!(is_private_mac("da:a1:19:00:00:00"));
         assert!(!is_private_mac("00:11:22:33:44:55"));
+    }
+
+    #[test]
+    fn shared_names_follow_renames_and_stay_names_only() {
+        let dir = std::env::temp_dir().join(format!("control-room-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("shared")).unwrap();
+        let store = dir.join("devices.json");
+        with_store(&store, |s| {
+            s.devices.insert("aa".into(), Known { name: Some("Old TV".into()), ..Default::default() });
+            s.devices.insert("bb".into(), Known::default());
+        })
+        .unwrap();
+        rename(&store, "bb", " Printer ").unwrap();
+        let shared = names_path(&store);
+        let names = read_names(&shared).unwrap().unwrap();
+        assert_eq!(names.get("aa").unwrap(), "Old TV");
+        assert_eq!(names.get("bb").unwrap(), "Printer");
+        assert!(!std::fs::read_to_string(&shared).unwrap().contains("last_seen"));
+        rename(&store, "aa", "").unwrap();
+        let names = read_names(&shared).unwrap().unwrap();
+        assert!(!names.contains_key("aa"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shared_names_apply_and_silence_new_device_alerts() {
+        let mut store = DeviceStore::default();
+        store.devices.insert("aa".into(), Known { name: Some("Stale".into()), ..Default::default() });
+        store.devices.insert("bb".into(), Known::default());
+        let names = BTreeMap::from([("bb".to_string(), "Printer".to_string())]);
+        apply_names(&mut store, &names);
+        assert_eq!(store.devices["aa"].name, None);
+        assert_eq!(store.devices["bb"].name.as_deref(), Some("Printer"));
+        assert!(store.devices["bb"].acknowledged && store.devices["bb"].notified);
     }
 
     #[test]
