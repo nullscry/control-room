@@ -1,5 +1,6 @@
 mod network_page;
 mod secrets_page;
+mod syncthing_page;
 
 use control_room_core::exec::{self, JobStatus, Jobs};
 use control_room_core::network;
@@ -11,6 +12,7 @@ use control_room_core::vault;
 use eframe::egui::{self, Color32, RichText};
 use network_page::NetworkPage;
 use secrets_page::SecretsPage;
+use syncthing_page::SyncthingPage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -112,6 +114,7 @@ enum Page {
     Overview,
     Host(usize),
     Network,
+    Syncthing,
     Secrets,
     Scripts,
     Activity,
@@ -149,6 +152,7 @@ struct ControlRoom {
     dock_job: Option<u64>,
     notice: Option<String>,
     network: NetworkPage,
+    syncthing: SyncthingPage,
     secrets: SecretsPage,
     failure_logs: Arc<Mutex<HashMap<LogKey, FailureLog>>>,
     open_logs: HashSet<LogKey>,
@@ -193,6 +197,7 @@ impl ControlRoom {
         }
         let scripts = scripts::bin_dir().map(|d| scripts::discover(&d)).unwrap_or_default();
         let network = NetworkPage::new(ctx, &registry, shared_settings.clone());
+        let syncthing = SyncthingPage::new(ctx);
         let secrets = SecretsPage::new(ctx, vault::default_path(), shared_settings.clone());
         Self {
             registry,
@@ -212,6 +217,7 @@ impl ControlRoom {
             dock_job: None,
             notice: None,
             network,
+            syncthing,
             secrets,
             failure_logs: Arc::default(),
             open_logs: HashSet::new(),
@@ -380,6 +386,13 @@ impl ControlRoom {
             RichText::new("Network")
         };
         ui.selectable_value(&mut self.page, Page::Network, network_label);
+        let conflicts = self.syncthing.conflict_count();
+        let syncthing_label = if conflicts > 0 {
+            RichText::new(format!("Syncthing ({conflicts} to fix)")).color(AMBER)
+        } else {
+            RichText::new("Syncthing")
+        };
+        ui.selectable_value(&mut self.page, Page::Syncthing, syncthing_label);
         if SHOW_SECRETS {
             let secrets_label = if self.secrets.is_unlocked() {
                 RichText::new("Secrets (unlocked)").color(AMBER)
@@ -1028,6 +1041,7 @@ impl eframe::App for ControlRoom {
             Page::Overview => self.overview(ui),
             Page::Host(index) => self.host_page(ui, &ctx, index),
             Page::Network => self.network.ui(ui),
+            Page::Syncthing => self.syncthing.ui(ui),
             Page::Secrets => self.secrets.ui(ui),
             Page::Scripts => self.scripts_page(ui),
             Page::Activity => self.activity(ui),
@@ -1046,6 +1060,7 @@ fn start_page(registry: &Registry) -> Page {
     let wanted = args.windows(2).find(|w| w[0] == "--page").map(|w| w[1].as_str());
     match wanted {
         Some("network") => Page::Network,
+        Some("syncthing") => Page::Syncthing,
         Some("secrets") if SHOW_SECRETS => Page::Secrets,
         Some("scripts") => Page::Scripts,
         Some("activity") => Page::Activity,
@@ -1129,6 +1144,27 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if std::env::args().any(|a| a == "--syncthing") {
+        let path = control_room_core::syncthing::config_path().ok_or("no home directory".to_string());
+        match path.and_then(|p| control_room_core::syncthing::load(&p)) {
+            Ok(o) => {
+                let identical = o.conflicts.iter().filter(|c| c.identical == Some(true)).count();
+                println!("{} folders, {} devices, {} conflicts ({identical} exact duplicates)", o.folders.len(), o.peers.len(), o.conflicts.len());
+                for c in &o.conflicts {
+                    let newer_is_current = matches!((c.current_file, c.copy_file), (Some(a), Some(b)) if a.modified >= b.modified);
+                    println!("  conflict: current is newer={newer_is_current}, lines only in current/copy={:?}", c.extra_lines);
+                }
+                for f in &o.folders {
+                    println!("  {:?} {} need={} errors={}", f.kind, f.state, f.need_files, f.errors.len());
+                }
+            }
+            Err(error) => {
+                eprintln!("control-room: {error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--watch-network") {
         let path = network::store_path().ok_or("no home directory").map_err(String::from);
         match path.and_then(|p| network::scan(&p, &network_page::host_labels(&registry), false)) {
@@ -1185,6 +1221,47 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn syncthing_page_asks_before_changing_a_conflict() {
+        use control_room_core::syncthing::{Conflict, FileInfo, Folder, Overview, Peer};
+        use egui_kittest::kittest::Queryable;
+        let conflict = Conflict {
+            folder_id: "notes".into(),
+            folder: "Notes".into(),
+            name: "plan.md".into(),
+            original: "/nonexistent/plan.md".into(),
+            copy: "/nonexistent/plan.sync-conflict-20261101-101500-ABCDEFG.md".into(),
+            current_file: Some(FileInfo { size: 10, modified: 1 }),
+            copy_file: Some(FileInfo { size: 12, modified: 2 }),
+            from: "this PC".into(),
+            current_from: Some("Phone".into()),
+            can_replace: true,
+            identical: Some(false),
+            extra_lines: Some((1, 2)),
+        };
+        let overview = Overview {
+            folders: vec![Folder { id: "notes".into(), label: "Notes".into(), kind: "sendreceive".into(), state: "idle".into(), ..Default::default() }],
+            peers: vec![Peer { name: "Phone".into(), connected: true, paused: false, completion: 100.0 }],
+            conflicts: vec![conflict],
+        };
+        let mut page = SyncthingPage::with_overview(overview);
+        let mut harness = egui_kittest::Harness::new_ui(|ui| page.ui(ui));
+        harness.run();
+        harness.get_by_label("1 file needs a decision");
+        harness.get_by_label("Newer version");
+        harness.get_by_label("Older version");
+        harness.get_by_label("Each version has something the other lacks: 2 lines only in newer, 1 line only in older. Merge to keep both.");
+        harness.get_by_label("Keep older").click();
+        harness.run();
+        harness.get_by_label("Keep the older version and move the newer version to the Trash?");
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        harness.get_by_label("Keep newer");
+        harness.get_by_label("Sync mode");
+        harness.get_by_label("Keep old versions");
+        harness.get_by_label("Merge both…");
+    }
 
     fn sample_report() -> network::Report {
         let device = |name: &str, ip: &str, mac: &str, online, is_new| network::Device {
