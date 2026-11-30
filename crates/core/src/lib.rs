@@ -2,6 +2,7 @@
 //! Has no GUI dependency so other frontends can reuse it.
 
 pub mod exec;
+pub mod maintenance;
 pub mod merge;
 pub mod network;
 pub mod probe;

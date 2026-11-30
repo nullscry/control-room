@@ -1,3 +1,4 @@
+mod maintenance_page;
 mod network_page;
 mod secrets_page;
 mod syncthing_page;
@@ -10,6 +11,7 @@ use control_room_core::scripts::{self, Script};
 use control_room_core::settings::{self, Settings};
 use control_room_core::vault;
 use eframe::egui::{self, Color32, RichText};
+use maintenance_page::{MaintenancePage, Request};
 use network_page::NetworkPage;
 use secrets_page::SecretsPage;
 use syncthing_page::SyncthingPage;
@@ -52,10 +54,10 @@ fn heat(value: f64, good: f64, bad: f64) -> Color32 {
 
 fn section_color(name: &str) -> Color32 {
     match name {
-        "Checks" | "Network" => CYAN,
-        "Actions" | "Gaming" => PINK,
+        "Checks" | "Network" | "Disk health" => CYAN,
+        "Actions" | "Gaming" | "Cleanup" => PINK,
         "Downloads" | "AI" => SKY,
-        "Media" => VIOLET,
+        "Home" | "Media" | "Caches" => VIOLET,
         "Scheduled" | "System" => PERIWINKLE,
         _ => SKY,
     }
@@ -115,6 +117,7 @@ enum Page {
     Host(usize),
     Network,
     Syncthing,
+    Maintenance,
     Secrets,
     Scripts,
     Activity,
@@ -153,6 +156,7 @@ struct ControlRoom {
     notice: Option<String>,
     network: NetworkPage,
     syncthing: SyncthingPage,
+    maintenance: MaintenancePage,
     secrets: SecretsPage,
     failure_logs: Arc<Mutex<HashMap<LogKey, FailureLog>>>,
     open_logs: HashSet<LogKey>,
@@ -198,6 +202,7 @@ impl ControlRoom {
         let scripts = scripts::bin_dir().map(|d| scripts::discover(&d)).unwrap_or_default();
         let network = NetworkPage::new(ctx, &registry, shared_settings.clone());
         let syncthing = SyncthingPage::new(ctx);
+        let maintenance = MaintenancePage::new(ctx, registry.clone());
         let secrets = SecretsPage::new(ctx, vault::default_path(), shared_settings.clone());
         Self {
             registry,
@@ -218,6 +223,7 @@ impl ControlRoom {
             notice: None,
             network,
             syncthing,
+            maintenance,
             secrets,
             failure_logs: Arc::default(),
             open_logs: HashSet::new(),
@@ -283,6 +289,25 @@ impl ControlRoom {
         for tx in &self.wake {
             let _ = tx.send(());
         }
+        self.maintenance.refresh();
+    }
+
+    /// Disk problems from the probes, so the nav shows them before the page is opened.
+    fn maintenance_problems(&self) -> usize {
+        let now = exec::unix_now();
+        let Ok(states) = self.states.lock() else { return 0 };
+        states
+            .values()
+            .filter_map(|s| s.snapshot.as_ref()?.health.as_ref())
+            .map(|h| control_room_core::maintenance::verdicts(h, now).len())
+            .sum()
+    }
+
+    fn handle_maintenance(&mut self, ctx: &egui::Context, request: Request) {
+        match request {
+            Request::Action(index, action) => self.trigger_action(ctx, index, &action),
+            Request::Run { risk, title, detail, run } => self.submit(ctx, risk, title, detail, run),
+        }
     }
 
     fn execute(&mut self, ctx: &egui::Context, run: Run) {
@@ -319,7 +344,7 @@ impl ControlRoom {
     }
 
     fn trigger_action(&mut self, ctx: &egui::Context, index: usize, action: &Action) {
-        let host = if action.local {
+        let host = if action.local || action.network {
             self.registry.hosts.iter().position(|h| h.ssh.is_none()).unwrap_or(index)
         } else {
             index
@@ -330,6 +355,37 @@ impl ControlRoom {
             Run::Job { host, title: action.name.clone(), script: action.run.clone(), long: action.long_output }
         };
         self.submit(ctx, action.risk, action.name.clone(), action.desc.clone(), run);
+    }
+
+    fn network_actions(&self) -> Vec<Action> {
+        self.registry.actions.iter().filter(|a| a.network).cloned().collect()
+    }
+
+    /// Shown at the top of the Overview only while this machine has no internet.
+    fn internet_down_banner(&mut self, ui: &mut egui::Ui) {
+        if !self.network.internet_down() {
+            return;
+        }
+        let actions = self.network_actions();
+        egui::Frame::group(ui.style()).stroke(egui::Stroke::new(1.5, RED)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                dot(ui, Level::Bad);
+                ui.label(RichText::new("Internet is down").size(19.0).strong().color(RED));
+                ui.label(RichText::new("from this PC, at the last network scan").color(AMBER));
+            });
+            ui.horizontal_wrapped(|ui| {
+                for action in &actions {
+                    if ui.button(RichText::new(&action.name).strong().color(RED)).on_hover_text(&action.desc).clicked() {
+                        self.trigger_action(ui.ctx(), 0, action);
+                    }
+                }
+                if ui.link(RichText::new("Open Network page").color(CYAN)).clicked() {
+                    self.page = Page::Network;
+                }
+            });
+        });
+        ui.add_space(8.0);
     }
 
     fn host_state(&self, id: &str) -> HostState {
@@ -393,6 +449,13 @@ impl ControlRoom {
             RichText::new("Syncthing")
         };
         ui.selectable_value(&mut self.page, Page::Syncthing, syncthing_label);
+        let problems = self.maintenance_problems();
+        let maintenance_label = if problems > 0 {
+            RichText::new(format!("Maintenance ({problems})")).color(AMBER)
+        } else {
+            RichText::new("Maintenance")
+        };
+        ui.selectable_value(&mut self.page, Page::Maintenance, maintenance_label);
         if SHOW_SECRETS {
             let secrets_label = if self.secrets.is_unlocked() {
                 RichText::new("Secrets (unlocked)").color(AMBER)
@@ -481,6 +544,7 @@ impl ControlRoom {
     fn overview(&mut self, ui: &mut egui::Ui) {
         page_title(ui, "Overview");
         ui.add_space(8.0);
+        self.internet_down_banner(ui);
         let hosts = self.registry.hosts.clone();
         for (index, host) in hosts.iter().enumerate() {
             let (level, findings) = self.host_summary(host);
@@ -583,7 +647,7 @@ impl ControlRoom {
             }
 
             let actions: Vec<_> =
-                self.registry.actions.iter().filter(|a| a.host == host.id).cloned().collect();
+                self.registry.actions.iter().filter(|a| a.host == host.id && !a.network).cloned().collect();
             if !actions.is_empty() {
                 section(ui, "Actions");
                 ui.horizontal_wrapped(|ui| {
@@ -1040,8 +1104,18 @@ impl eframe::App for ControlRoom {
         egui::CentralPanel::default().show(ui, |ui| match self.page {
             Page::Overview => self.overview(ui),
             Page::Host(index) => self.host_page(ui, &ctx, index),
-            Page::Network => self.network.ui(ui),
+            Page::Network => {
+                let actions = self.network_actions();
+                if let Some(action) = self.network.ui(ui, &actions) {
+                    self.trigger_action(&ctx, 0, &action);
+                }
+            }
             Page::Syncthing => self.syncthing.ui(ui),
+            Page::Maintenance => {
+                for request in self.maintenance.ui(ui) {
+                    self.handle_maintenance(&ctx, request);
+                }
+            }
             Page::Secrets => self.secrets.ui(ui),
             Page::Scripts => self.scripts_page(ui),
             Page::Activity => self.activity(ui),
@@ -1061,6 +1135,7 @@ fn start_page(registry: &Registry) -> Page {
     match wanted {
         Some("network") => Page::Network,
         Some("syncthing") => Page::Syncthing,
+        Some("maintenance") => Page::Maintenance,
         Some("secrets") if SHOW_SECRETS => Page::Secrets,
         Some("scripts") => Page::Scripts,
         Some("activity") => Page::Activity,
@@ -1161,6 +1236,36 @@ fn main() -> eframe::Result {
             Err(error) => {
                 eprintln!("control-room: {error}");
                 std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--maintenance") {
+        use control_room_core::maintenance;
+        let home = std::env::var("HOME").unwrap_or_default();
+        let clean_all = std::fs::read_to_string(format!("{home}/.local/bin/clean-all")).ok();
+        for host in &registry.hosts {
+            let script = maintenance::status_script(host, clean_all.as_deref());
+            match exec::capture(host, &script, Duration::from_secs(60)) {
+                Ok(output) => {
+                    let s = maintenance::parse_status(&home, &output);
+                    println!("{}: helper installed={} outdated={} scrubbing={}", host.name, s.helper_installed(), s.helper_outdated(), s.scrub_running());
+                    if let Some(h) = &s.health {
+                        for d in &h.disks {
+                            println!("  disk {} {} {}: {:?}", d.name, d.kind(), d.model, d.verdict());
+                        }
+                        for f in &h.filesystems {
+                            println!("  btrfs {}: {:?}", f.mount, f.verdict(exec::unix_now()));
+                        }
+                    }
+                    if let Some(c) = &s.clean {
+                        println!("  clean: {c:?}");
+                    }
+                    for c in &s.caches {
+                        println!("  cache {} {}", c.label(), maintenance_page::human(c.bytes));
+                    }
+                }
+                Err(error) => println!("{}: unreachable ({error})", host.name),
             }
         }
         return Ok(());
@@ -1298,8 +1403,17 @@ mod tests {
     fn network_page_shows_new_and_offline_devices() {
         use egui_kittest::kittest::Queryable;
         let mut page = NetworkPage::with_report(sample_report());
-        let harness = egui_kittest::Harness::new_ui(|ui| page.ui(ui));
-        for text in ["Visitor", "NEW", "Old tablet", "Mark as known", "Forget"] {
+        assert!(!page.internet_down());
+        let actions: Vec<Action> = Registry::parse(include_str!("../../../registry.toml"))
+            .unwrap()
+            .actions
+            .into_iter()
+            .filter(|a| a.network)
+            .collect();
+        let harness = egui_kittest::Harness::new_ui(|ui| {
+            page.ui(ui, &actions);
+        });
+        for text in ["Visitor", "NEW", "Old tablet", "Mark as known", "Forget", "Restart modem"] {
             harness.get_by_label(text);
         }
     }
@@ -1353,6 +1467,38 @@ mod tests {
         settle(&mut harness, "Nothing stored yet.");
         drop(harness);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn maintenance_page_offers_install_cleanup_and_caches() {
+        use control_room_core::maintenance::{self, Cache, CacheKind, Status};
+        use egui_kittest::kittest::Queryable;
+        let registry = Registry::parse(
+            "[[host]]\nid='pc'\nname='PC'\n[[action]]\nhost='pc'\nname='Clean up'\nrisk='confirm'\nterminal=true\nrun='clean-all'\n",
+        )
+        .unwrap();
+        let status = Status {
+            clean: maintenance::parse_clean(&["journal_bytes=3000000000", "journal_cap_bytes=1073741824", "coredump_bytes=700000000", "coredump_count=12"]),
+            caches: vec![Cache {
+                path: "/home/u/.var/app/com.spotify.Client/cache".into(),
+                bytes: 13_000_000_000,
+                kind: CacheKind::Flatpak("com.spotify.Client".into()),
+            }],
+            ..Default::default()
+        };
+        let mut page = MaintenancePage::with_status(Arc::new(registry), "/home/u", vec![("pc", status)]);
+        let requests = std::cell::RefCell::new(Vec::new());
+        let mut harness = egui_kittest::Harness::new_ui(|ui| requests.borrow_mut().extend(page.ui(ui)));
+        harness.run();
+        for text in ["Health helper not installed", "Install helper", "Journal", "Coredumps", "Spotify", "12.1 GB"] {
+            harness.get_by_label(text);
+        }
+        harness.get_by_label("Clean up").click();
+        harness.run();
+        assert!(matches!(requests.borrow().last(), Some(Request::Action(0, a)) if a.name == "Clean up"));
+        harness.get_by_label("Clear").click();
+        harness.run();
+        assert!(matches!(requests.borrow().last(), Some(Request::Run { risk: Risk::Confirm, .. })));
     }
 
     #[test]

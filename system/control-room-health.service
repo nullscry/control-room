@@ -1,0 +1,8 @@
+[Unit]
+Description=Control Room disk health collector
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/control-room-health collect
+Nice=10
+IOSchedulingClass=idle

@@ -90,6 +90,10 @@ pub struct Action {
     /// Opens in the Activity page instead of the bottom output dock.
     #[serde(default)]
     pub long_output: bool,
+    /// A home-network action: shown on the Network page, and on the Overview while the
+    /// internet is down, instead of under `host`. Runs on this machine.
+    #[serde(default)]
+    pub network: bool,
     pub run: String,
 }
 
@@ -206,6 +210,14 @@ mod tests {
             assert!(r.services.iter().all(|s| s.host == local || s.host == "homeserver"));
             assert!(r.actions.iter().any(|a| a.host == local && a.name == "Back up to HDD"));
             assert!(r.checks.iter().any(|c| c.host == local && c.name == "HDD backup"));
+        }
+    }
+
+    #[test]
+    fn modem_restart_is_a_network_action_on_every_machine() {
+        for machine in ["my-desktop", "my-laptop"] {
+            let r = Registry::parse(DEFAULT_REGISTRY).unwrap().for_machine(machine);
+            assert!(r.actions.iter().any(|a| a.network && a.name == "Restart modem"));
         }
     }
 

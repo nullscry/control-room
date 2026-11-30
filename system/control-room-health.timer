@@ -1,0 +1,9 @@
+[Unit]
+Description=Read disk health for Control Room every 6 hours
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target
