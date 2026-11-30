@@ -71,6 +71,8 @@ pub struct Snapshot {
     pub discovered: Vec<(Scope, String)>,
     pub checks: Vec<(String, Level, String)>,
     pub pending: Option<PendingUpdate>,
+    /// Disk health from the root helper, when it is installed.
+    pub health: Option<crate::maintenance::Health>,
 }
 
 /// Builds one script that gathers everything in a single round trip.
@@ -98,8 +100,11 @@ echo @@ostree
 echo "now=$(date +%s)"
 rpm-ostree status --json 2>/dev/null | jq -r '.deployments[] | if .booted then "booted=\(.version)" elif .staged then "staged=\(.version)\nstaged_ts=\(.timestamp)" else empty end'
 fi
+echo @@health
+cat __HEALTH__ 2>/dev/null
 "#
-    .replace("__PROPS__", PROPS);
+    .replace("__PROPS__", PROPS)
+    .replace("__HEALTH__", crate::maintenance::HEALTH_FILE);
     if !host.disks.is_empty() {
         // Only real mount points count: df on an unmounted path would
         // silently report its parent filesystem instead.
@@ -172,7 +177,7 @@ fn parse_discovered(line: &str) -> Option<(Scope, String)> {
     parse_scoped(&format!("{scope} {}", if is_unit { target } else { name }))
 }
 
-fn parse_units(scope: Scope, body: &[&str], out: &mut HashMap<(Scope, String), UnitState>) {
+pub(crate) fn parse_units(scope: Scope, body: &[&str], out: &mut HashMap<(Scope, String), UnitState>) {
     let mut id = String::new();
     let mut state = UnitState::default();
     for line in body.iter().copied().chain(std::iter::once("")) {
@@ -243,6 +248,7 @@ pub fn parse_output(output: &str, checks: &[&Check]) -> Snapshot {
                 }
             }
             "@@ostree" => snap.pending = parse_ostree(body),
+            "@@health" => snap.health = crate::maintenance::parse_health(body),
             "@@units_system" => parse_units(Scope::System, body, &mut snap.units),
             "@@units_user" => parse_units(Scope::User, body, &mut snap.units),
             other => {
@@ -408,6 +414,11 @@ pub fn findings(snap: &Snapshot, services: &[&Service], restart_days: u64) -> Ve
     for (name, level, detail) in &snap.checks {
         if *level >= Level::Warn {
             add(*level, name.clone(), detail.clone());
+        }
+    }
+    if let Some(health) = &snap.health {
+        for v in crate::maintenance::verdicts(health, crate::exec::unix_now()) {
+            add(v.level, v.title, v.detail);
         }
     }
     if let Some(reminder) = restart_reminder(snap, restart_days) {

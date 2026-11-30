@@ -3,7 +3,7 @@
 use crate::{AMBER, CYAN, GREEN, GREY, RED, SKY, WHITE, age, heat, metric, page_title, section};
 use control_room_core::exec;
 use control_room_core::network::{self, Device, Report};
-use control_room_core::registry::Registry;
+use control_room_core::registry::{Action, Registry, Risk};
 use control_room_core::settings::Settings;
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
@@ -109,10 +109,21 @@ impl NetworkPage {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    /// True when the last scan could not reach the internet at all.
+    pub fn internet_down(&self) -> bool {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|s| s.report.as_ref().map(|r| r.internet_ping.avg_ms.is_none()))
+            .unwrap_or(false)
+    }
+
+    /// Draws the page. Returns a network action the user clicked.
+    pub fn ui(&mut self, ui: &mut egui::Ui, actions: &[Action]) -> Option<Action> {
+        let mut clicked = None;
         let (report, scanning, scan_error) = match self.state.lock() {
             Ok(s) => (s.report.clone(), s.scanning, s.error.clone()),
-            Err(_) => return,
+            Err(_) => return None,
         };
         ui.horizontal(|ui| {
             page_title(ui, "Network");
@@ -132,9 +143,20 @@ impl NetworkPage {
         for error in [&scan_error, &self.error].into_iter().flatten() {
             ui.colored_label(RED, error);
         }
+        if !actions.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for action in actions {
+                    let text = RichText::new(&action.name);
+                    let text = if action.risk == Risk::Danger { text.color(RED) } else { text.color(CYAN) };
+                    if ui.button(text).on_hover_text(&action.desc).clicked() {
+                        clicked = Some(action.clone());
+                    }
+                }
+            });
+        }
         let Some(report) = report else {
             ui.label("Running the first scan, this takes about 15 seconds.");
-            return;
+            return clicked;
         };
         connection(ui, &report);
         ui.add_space(6.0);
@@ -160,6 +182,7 @@ impl NetworkPage {
                 }
             });
         });
+        clicked
     }
 
     fn device_row(&mut self, ui: &mut egui::Ui, device: &Device, now: u64) {

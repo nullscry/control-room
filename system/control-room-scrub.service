@@ -1,0 +1,10 @@
+[Unit]
+Description=Control Room btrfs scrub
+# A laptop on battery waits for the next run.
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/control-room-health scrub
+Nice=19
+IOSchedulingClass=idle

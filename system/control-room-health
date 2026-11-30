@@ -1,0 +1,91 @@
+#!/bin/bash
+# Root helper for Control Room's Maintenance page. Installed to
+# /usr/local/libexec/control-room-health by the app, run by systemd timers.
+#
+#   control-room-health          collect disk health into $OUT
+#   control-room-health scrub    scrub each btrfs filesystem, then collect
+#
+# $OUT is world-readable so the unprivileged probe can read it. It holds disk
+# models, SMART counters and scrub results, nothing else.
+set -u
+VERSION=2
+OUT=/var/lib/control-room/health
+
+# One mount per btrfs filesystem, preferring the obvious one.
+btrfs_mounts() {
+    findmnt -rn -t btrfs -o UUID,TARGET | awk '
+        { if (!($1 in pick)) { pick[$1] = $2; order[++n] = $1 }
+          if ($2 == "/" || ($2 == "/var" && pick[$1] != "/")) pick[$1] = $2 }
+        END { for (i = 1; i <= n; i++) print pick[order[i]] }'
+}
+
+collect() {
+    mkdir -p "$(dirname "$OUT")"
+    local old tmp name json line
+    old=$(cat "$OUT" 2>/dev/null)
+    tmp=$(mktemp "$OUT.XXXXXX") || exit 1
+    {
+        printf 'version\t%s\n' "$VERSION"
+        printf 'collected\t%s\n' "$(date +%s)"
+        if command -v smartctl >/dev/null && command -v jq >/dev/null; then
+            for name in $(lsblk -dn -o NAME,TYPE | awk '$2 == "disk" && $1 !~ /^(zram|loop)/ {print $1}'); do
+                # -n standby: never spin up a sleeping drive just to read it.
+                json=$(smartctl -j -a -n standby "/dev/$name" 2>/dev/null)
+                if ! jq -e '.smart_status' >/dev/null 2>&1 <<<"$json"; then
+                    line=$(grep -P "^disk\t$name\t" <<<"$old")
+                    if [ -n "$line" ]; then echo "$line"; continue; fi
+                    if jq -e '.smartctl.messages[]?.string | test("STANDBY"; "i")' >/dev/null 2>&1 <<<"$json"; then
+                        state=asleep
+                    else
+                        state=unknown
+                    fi
+                    model=$(lsblk -dn -o MODEL "/dev/$name" | xargs)
+                    printf 'disk\t%s\t%s\t%s\t%s\t\t\t\t\t\t\n' "$name" "${model:-unknown}" "$(cat "/sys/block/$name/queue/rotational" 2>/dev/null || echo 0)" "$state"
+                    continue
+                fi
+                jq -r --arg name "$name" '[
+                    "disk", $name,
+                    (.model_name // "unknown"),
+                    (if (.rotation_rate // 0) > 0 then 1 else 0 end),
+                    (if .smart_status.passed == true then "ok" elif .smart_status.passed == false then "failing" else "unknown" end),
+                    (.temperature.current // ""),
+                    (.nvme_smart_health_information_log.percentage_used // ""),
+                    (.power_on_time.hours // ""),
+                    (([.ata_smart_attributes.table[]? | select(.id == 5 or .id == 197 or .id == 198) | .raw.value] | add) // ""),
+                    (.nvme_smart_health_information_log.media_errors // ""),
+                    (.power_cycle_count // "")
+                ] | map(tostring) | @tsv' <<<"$json"
+            done
+        else
+            printf 'note\tsmartctl or jq is missing, disk health is not read\n'
+        fi
+        local m st started last state errors corrected deverr
+        for m in $(btrfs_mounts); do
+            st=$(btrfs scrub status -R "$m" 2>/dev/null)
+            started=$(sed -n 's/^Scrub started:[[:space:]]*//p' <<<"$st")
+            last=0
+            [ -n "$started" ] && last=$(date -d "$started" +%s 2>/dev/null || echo 0)
+            state=$(sed -n 's/^Status:[[:space:]]*//p' <<<"$st")
+            errors=$(awk -F: '/^[[:space:]]*(read|csum|verify|super|uncorrectable)_errors/ {s += $2} END {print s + 0}' <<<"$st")
+            corrected=$(awk -F: '/^[[:space:]]*corrected_errors/ {s += $2} END {print s + 0}' <<<"$st")
+            deverr=$(btrfs device stats "$m" 2>/dev/null | awk '{s += $2} END {print s + 0}')
+            printf 'fs\t%s\t%s\t%s\t%s\t%s\t%s\n' "$m" "$deverr" "$last" "${state:-never}" "$errors" "$corrected"
+        done
+    } >"$tmp"
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$OUT"
+}
+
+case "${1:-collect}" in
+    collect) collect ;;
+    scrub)
+        rc=0
+        for m in $(btrfs_mounts); do
+            echo "Scrubbing $m"
+            btrfs scrub start -B -c 3 "$m" || rc=1
+        done
+        collect
+        exit $rc
+        ;;
+    *) echo "usage: $0 [collect|scrub]" >&2; exit 2 ;;
+esac
