@@ -5,7 +5,6 @@
 //! app can install the exact version it knows how to read.
 
 use crate::exec::quote;
-use crate::is_private;
 use crate::probe::{Level, UnitState};
 use crate::registry::{Host, Scope};
 use std::collections::HashMap;
@@ -316,7 +315,7 @@ fn holds_user_data(rest: &str) -> bool {
 /// Classifies a `du` path, refusing anything outside the known cache roots.
 fn classify(home: &str, path: &str) -> Option<CacheKind> {
     let rest = path.strip_prefix(home)?.trim_end_matches('/');
-    if rest.split('/').any(|part| part == ".." || part == ".") || is_private(rest) || holds_user_data(rest) {
+    if rest.split('/').any(|part| part == ".." || part == ".") || holds_user_data(rest) {
         return None;
     }
     let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
@@ -582,7 +581,6 @@ mod tests {
             "10\t/home/u/.cache/tiny/",
             "900000000\t/home/u/Documents/",
             "900000000\t/home/u/.cache/../Passwords/",
-            "900000000\t/home/u/.cache/example-private/",
             "800000000\t/home/u/.var/app/org.mozilla.firefox/cache/",
             "900000000\t/home/u/.cache/spotify/",
         ];

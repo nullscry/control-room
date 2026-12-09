@@ -3,7 +3,6 @@
 //! Dropped versions go to the Trash, and nothing is touched if a file changed
 //! after it was last scanned.
 
-use crate::is_private;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Write;
@@ -269,10 +268,10 @@ fn find_copies(root: &Path) -> Vec<PathBuf> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if kind.is_dir() {
-                if name != ".stversions" && name != ".stfolder" && !is_private(&name) {
+                if name != ".stversions" && name != ".stfolder" {
                     stack.push(entry.path());
                 }
-            } else if kind.is_file() && !is_private(&name) && parse_conflict(&name).is_some() {
+            } else if kind.is_file() && parse_conflict(&name).is_some() {
                 found.push(entry.path());
             }
         }
@@ -349,21 +348,12 @@ pub fn load(config: &Path) -> Result<Overview, String> {
     for entry in api.get("config/folders")?.as_array().into_iter().flatten() {
         let id = text(entry, "id");
         let label = Some(text(entry, "label")).filter(|l| !l.is_empty()).unwrap_or_else(|| id.clone());
-        if is_private(&id) || is_private(&label) || is_private(&text(entry, "path")) {
-            continue;
-        }
         let kind = text(entry, "type");
         let paused = entry["paused"].as_bool().unwrap_or(false);
         let query = encode(&id);
         let status = if paused { Value::Null } else { api.get(&format!("db/status?folder={query}"))? };
         let errors = if paused { Value::Null } else { api.get(&format!("folder/errors?folder={query}")).unwrap_or(Value::Null) };
-        let errors = errors["errors"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|e| (text(e, "path"), text(e, "error")))
-            .filter(|(path, error)| !is_private(path) && !is_private(error))
-            .collect();
+        let errors = errors["errors"].as_array().into_iter().flatten().map(|e| (text(e, "path"), text(e, "error"))).collect();
         let can_replace = kind == "sendreceive" || kind == "sendonly";
         let mut found = conflicts_in(&expand(&text(entry, "path")), &id, &label, can_replace, &names);
         for conflict in &mut found {
@@ -607,9 +597,6 @@ mod tests {
         let old = dir.join(".stversions");
         std::fs::create_dir(&old).unwrap();
         std::fs::write(old.join("x.sync-conflict-20261101-101500-ABCDEFG.md"), "old").unwrap();
-        let private = dir.join("example-private");
-        std::fs::create_dir(&private).unwrap();
-        std::fs::write(private.join("x.sync-conflict-20261101-101500-ABCDEFG.md"), "private").unwrap();
         assert_eq!(find_copies(&dir).len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }

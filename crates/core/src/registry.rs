@@ -1,4 +1,3 @@
-use crate::is_private;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -124,9 +123,6 @@ impl Service {
 impl Registry {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut registry: Registry = toml::from_str(text).map_err(|e| e.to_string())?;
-        registry.services.retain(|s| !is_private(&s.unit) && !is_private(&s.name));
-        registry.actions.retain(|a| !is_private(&a.name) && !is_private(&a.run));
-        registry.checks.retain(|c| !is_private(&c.name) && !is_private(&c.run));
         for service in &mut registry.services {
             if service.unit.to_lowercase().contains("ollama") {
                 service.logs = false;
@@ -198,7 +194,6 @@ mod tests {
     fn default_registry_is_valid() {
         let r = Registry::parse(DEFAULT_REGISTRY).unwrap();
         assert_eq!(r.hosts.len(), 3);
-        assert!(r.services.iter().all(|s| !is_private(&s.unit)));
     }
 
     #[test]
@@ -235,12 +230,6 @@ mod tests {
         )
         .unwrap();
         assert!(!r.services[0].logs);
-    }
-
-    #[test]
-    fn private_entries_are_dropped() {
-        let r = Registry::parse("[[host]]\nid='a'\nname='A'\n[[action]]\nhost='a'\nname='x'\nrisk='safe'\nrun='example-private'\n").unwrap();
-        assert!(r.actions.is_empty());
     }
 
     #[test]

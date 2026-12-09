@@ -51,9 +51,9 @@ from one bash probe per host, run locally or over plain `ssh`.
   jobs that need `sudo` ask through your desktop's askpass dialog.
 - **Risky things ask first.** Actions are `safe`, `confirm` or `danger`, and closing
   the window while jobs still run asks too, since the jobs would stop with it.
-- **Private by default.** Anything matching the privacy filter (`is_private` in
-  `crates/core/src/lib.rs`) is never shown, probed or run, and logs of local LLM servers
-  such as Ollama are never fetched. Command output is stored readable only by you.
+- **Private by default.** Logs of local LLM servers such as Ollama are never fetched,
+  and any service can opt out with `logs = false`.
+  Command output and history are stored readable only by you.
 
 ## Install
 
