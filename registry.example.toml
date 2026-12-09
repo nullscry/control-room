@@ -8,6 +8,11 @@
 #          The last output line is shown as the detail.
 
 # ---------- Hosts ----------
+# This example describes a typical small setup: a desktop and a laptop, each
+# running the app, plus an always-on home server (a NAS, mini PC or old laptop
+# serving media and downloads) that both reach over SSH. Rename the hosts,
+# point `ssh` at your own ~/.ssh/config alias, and delete what you don't have.
+#
 # `machine` is a hostname: the entry only shows on that machine.
 # A host without `machine` (like the home server) shows everywhere.
 
