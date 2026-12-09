@@ -2,6 +2,9 @@
 name = "control-room"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native control panel for the services, checks and maintenance of a few Linux machines"
 
 [dependencies]
 control-room-core = { version = "0.1.0", path = "../core" }
@@ -9,4 +12,4 @@ eframe = { version = "0.37.0", default-features = false, features = ["clipboard"
 shlex = "2.0.1"
 
 [dev-dependencies]
-egui_kittest = "0.37.0"
+egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot"] }
