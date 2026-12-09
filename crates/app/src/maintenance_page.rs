@@ -171,13 +171,8 @@ impl MaintenancePage {
     }
 
     fn root_run(host: &Host, index: usize, title: &str, script: &str) -> Run {
-        let script = maintenance::as_root(host, script);
-        // Locally, sudo asks for the password in kitty, like update-all.
-        if host.ssh.is_none() {
-            Run::Terminal { script }
-        } else {
-            Run::Job { host: index, title: title.into(), script, long: false }
-        }
+        // Locally, sudo asks for the password in the desktop's askpass dialog.
+        Run::Job { host: index, title: title.into(), script: maintenance::as_root(host, script), long: false }
     }
 
     fn health_section(&self, ui: &mut egui::Ui, index: usize, host: &Host, status: &Status, out: &mut Vec<Request>) {

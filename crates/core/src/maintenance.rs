@@ -307,10 +307,16 @@ impl Cache {
     }
 }
 
+/// Apps whose "cache" holds data the user cannot get back by just reopening
+/// the app. Spotify keeps offline downloads there, so clearing it deletes them.
+fn holds_user_data(rest: &str) -> bool {
+    rest.to_ascii_lowercase().contains("spotify")
+}
+
 /// Classifies a `du` path, refusing anything outside the known cache roots.
 fn classify(home: &str, path: &str) -> Option<CacheKind> {
     let rest = path.strip_prefix(home)?.trim_end_matches('/');
-    if rest.split('/').any(|part| part == ".." || part == ".") || is_private(rest) {
+    if rest.split('/').any(|part| part == ".." || part == ".") || is_private(rest) || holds_user_data(rest) {
         return None;
     }
     let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
@@ -577,11 +583,14 @@ mod tests {
             "900000000\t/home/u/Documents/",
             "900000000\t/home/u/.cache/../Passwords/",
             "900000000\t/home/u/.cache/example-private/",
+            "800000000\t/home/u/.var/app/org.mozilla.firefox/cache/",
+            "900000000\t/home/u/.cache/spotify/",
         ];
         let caches = parse_caches(home, &body);
         let labels: Vec<String> = caches.iter().map(Cache::label).collect();
-        assert_eq!(labels, ["Spotify", "mesa_shader_cache", "Trash"]);
-        assert_eq!(caches[0].kind, CacheKind::Flatpak("com.spotify.Client".into()));
+        // Spotify keeps offline downloads in its cache, so it is never offered.
+        assert_eq!(labels, ["mesa_shader_cache", "Firefox", "Trash"]);
+        assert_eq!(caches[1].kind, CacheKind::Flatpak("org.mozilla.firefox".into()));
     }
 
     #[test]
@@ -589,7 +598,9 @@ mod tests {
         let home = "/home/u";
         let forged = Cache { path: "/home/u/Documents".into(), bytes: 1, kind: CacheKind::Xdg };
         assert!(clear_cache_script(home, &forged).is_none());
-        let real = Cache { path: "/home/u/.var/app/com.spotify.Client/cache".into(), bytes: 1, kind: CacheKind::Flatpak("com.spotify.Client".into()) };
+        let spotify = Cache { path: "/home/u/.var/app/com.spotify.Client/cache".into(), bytes: 1, kind: CacheKind::Flatpak("com.spotify.Client".into()) };
+        assert!(clear_cache_script(home, &spotify).is_none());
+        let real = Cache { path: "/home/u/.var/app/org.mozilla.firefox/cache".into(), bytes: 1, kind: CacheKind::Flatpak("org.mozilla.firefox".into()) };
         let script = clear_cache_script(home, &real).unwrap();
         assert!(script.contains("flatpak ps"));
         assert!(script.contains("-mindepth 1 -delete"));
