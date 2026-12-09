@@ -112,7 +112,7 @@ pub fn logs_script(host: &Host, service: &Service) -> Option<String> {
 /// Status and this boot's log for a failed unit. Ollama logs can contain chat
 /// content, so they are never fetched.
 pub fn failure_script(host: &Host, scope: Scope, unit: &str) -> Option<String> {
-    if unit.to_lowercase().contains("ollama") || crate::is_private(unit) {
+    if unit.to_lowercase().contains("ollama") {
         return None;
     }
     let (sudo, flag, name) = (sudo(host, scope), scope_flag(scope), quote(unit));

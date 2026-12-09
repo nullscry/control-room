@@ -1,5 +1,4 @@
 use crate::exec::{capture, quote};
-use crate::is_private;
 use crate::registry::{Check, Expect, Host, Registry, Scope, Service};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -153,7 +152,7 @@ fn parse_scoped(line: &str) -> Option<(Scope, String)> {
         "user" => Scope::User,
         _ => return None,
     };
-    (!is_private(unit)).then(|| (scope, unit.to_string()))
+    Some((scope, unit.to_string()))
 }
 
 /// A symlink counts as the unit it points to, so `sunshine.service` (an alias
@@ -479,13 +478,13 @@ mod tests {
         }
     }
 
-    const OUTPUT: &str = "@@metrics\nload=0.50\ncores=4\nmem_total_kb=1000\nmem_avail_kb=40\ntemp_mc=55000\n@@failed\nsystem podman-auto-update.service\n@@discover\nsystem a.service\nuser example-private.service\n@@disks\n/dev/a 100 98 2 98% /mnt\n/dev/a 100 98 2 98% /home\n@@units_system\nId=a.service\nLoadState=loaded\nActiveState=active\nSubState=running\nResult=success\n\nId=b.timer\nLoadState=loaded\nActiveState=active\nSubState=waiting\nResult=success\n\nId=b.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=exit-code\n";
+    const OUTPUT: &str = "@@metrics\nload=0.50\ncores=4\nmem_total_kb=1000\nmem_avail_kb=40\ntemp_mc=55000\n@@failed\nsystem podman-auto-update.service\n@@discover\nsystem a.service\n@@disks\n/dev/a 100 98 2 98% /mnt\n/dev/a 100 98 2 98% /home\n@@units_system\nId=a.service\nLoadState=loaded\nActiveState=active\nSubState=running\nResult=success\n\nId=b.timer\nLoadState=loaded\nActiveState=active\nSubState=waiting\nResult=success\n\nId=b.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=exit-code\n";
 
     #[test]
     fn parses_and_reports_problems() {
         let snap = parse_output(OUTPUT, &[]);
         assert_eq!(snap.disks.len(), 1);
-        assert_eq!(snap.discovered.len(), 1, "private units are dropped");
+        assert_eq!(snap.discovered.len(), 1);
         let (a, b) = (service("a.service"), service("b.timer"));
         assert_eq!(service_level(&snap, &a).0, Level::Ok);
         assert_eq!(service_level(&snap, &b).0, Level::Bad);

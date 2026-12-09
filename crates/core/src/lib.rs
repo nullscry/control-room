@@ -11,8 +11,3 @@ pub mod registry;
 pub mod scripts;
 pub mod settings;
 pub mod syncthing;
-
-/// Anything matching this is never shown, probed or run.
-pub fn is_private(text: &str) -> bool {
-    text.to_lowercase().contains("example-private")
-}

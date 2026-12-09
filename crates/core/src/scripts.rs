@@ -1,4 +1,3 @@
-use crate::is_private;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -42,7 +41,7 @@ pub fn discover(dir: &Path) -> Vec<Script> {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if is_private(&name) || name.ends_with(".bak") || is_tool_shim(&path) {
+        if name.ends_with(".bak") || is_tool_shim(&path) {
             continue;
         }
         let Ok(meta) = std::fs::metadata(&path) else { continue };

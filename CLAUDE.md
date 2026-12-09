@@ -52,8 +52,8 @@ cargo build --release
   offered, because its cache folder holds the offline downloads. Cleanup never
   removes rpm-ostree deployments.
 - The Hardware page collects no serial numbers or MAC addresses.
-- `is_private` hides matching services, actions, checks, caches and folders
-  everywhere. Ollama logs are never fetched.
+- Ollama logs are never fetched (they can hold chat content). Any service can
+  set `logs = false`.
 - Custom device names stay out of the repo, in
   `~/.local/share/control-room-shared/device-names.json`. Scan data is per
   machine in `~/.local/state/control-room/devices.json`.

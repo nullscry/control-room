@@ -87,7 +87,7 @@ pub fn parse(output: &str) -> Report {
             && let Some((k, label)) = head.split_once(':')
         {
             let value = value.trim();
-            if value.is_empty() || value == "()" || label.trim().is_empty() || crate::is_private(value) {
+            if value.is_empty() || value == "()" || label.trim().is_empty() {
                 continue;
             }
             let kind = match k {
