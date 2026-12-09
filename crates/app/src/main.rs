@@ -1,3 +1,4 @@
+mod hardware_page;
 mod maintenance_page;
 mod network_page;
 mod secrets_page;
@@ -11,6 +12,7 @@ use control_room_core::scripts::{self, Script};
 use control_room_core::settings::{self, Settings};
 use control_room_core::vault;
 use eframe::egui::{self, Color32, RichText};
+use hardware_page::HardwarePage;
 use maintenance_page::{MaintenancePage, Request};
 use network_page::NetworkPage;
 use secrets_page::SecretsPage;
@@ -87,6 +89,32 @@ fn metric(ui: &mut egui::Ui, name: &str, value: String, rest: String, tint: Colo
     });
 }
 
+/// Path of the font fontconfig picks for `name`, only if it really is that family.
+fn system_font(name: &str) -> Option<Vec<u8>> {
+    let out = std::process::Command::new("fc-match").args(["-f", "%{family}\n%{file}", name]).output().ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let (family, file) = text.split_once('\n')?;
+    family.split(',').any(|f| f.trim() == name).then(|| std::fs::read(file.trim()).ok()).flatten()
+}
+
+/// kitty's font for monospace text, and DejaVu Sans as a fallback for the
+/// symbols scripts print (✓ ⚠ ⟳ →) that egui's bundled fonts lack.
+/// Missing fonts just keep egui's defaults.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    if let Some(data) = system_font("Cousine Nerd Font") {
+        fonts.font_data.insert("kitty".into(), Arc::new(egui::FontData::from_owned(data)));
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().insert(0, "kitty".into());
+    }
+    if let Some(data) = system_font("DejaVu Sans") {
+        fonts.font_data.insert("symbols".into(), Arc::new(egui::FontData::from_owned(data)));
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push("symbols".into());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
 fn dot(ui: &mut egui::Ui, level: Level) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     ui.painter().circle_filled(rect.center(), 4.5, color(level));
@@ -118,6 +146,7 @@ enum Page {
     Network,
     Syncthing,
     Maintenance,
+    Hardware,
     Secrets,
     Scripts,
     Activity,
@@ -153,10 +182,14 @@ struct ControlRoom {
     filter: String,
     selected_job: Option<u64>,
     dock_job: Option<u64>,
+    /// Set when the window was asked to close while jobs still run.
+    close_asked: bool,
+    allow_close: bool,
     notice: Option<String>,
     network: NetworkPage,
     syncthing: SyncthingPage,
     maintenance: MaintenancePage,
+    hardware: HardwarePage,
     secrets: SecretsPage,
     failure_logs: Arc<Mutex<HashMap<LogKey, FailureLog>>>,
     open_logs: HashSet<LogKey>,
@@ -220,10 +253,13 @@ impl ControlRoom {
             filter: String::new(),
             selected_job: None,
             dock_job: None,
+            close_asked: false,
+            allow_close: false,
             notice: None,
             network,
             syncthing,
             maintenance,
+            hardware: HardwarePage::new(),
             secrets,
             failure_logs: Arc::default(),
             open_logs: HashSet::new(),
@@ -456,6 +492,7 @@ impl ControlRoom {
             RichText::new("Maintenance")
         };
         ui.selectable_value(&mut self.page, Page::Maintenance, maintenance_label);
+        ui.selectable_value(&mut self.page, Page::Hardware, "Hardware");
         if SHOW_SECRETS {
             let secrets_label = if self.secrets.is_unlocked() {
                 RichText::new("Secrets (unlocked)").color(AMBER)
@@ -912,6 +949,32 @@ impl ControlRoom {
         self.refresh();
     }
 
+    fn close_modal(&mut self, ctx: &egui::Context, running: usize) {
+        if !self.close_asked {
+            return;
+        }
+        if running == 0 {
+            self.close_asked = false;
+            return;
+        }
+        egui::Modal::new(egui::Id::unique("close_confirm")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(RichText::new("Jobs still running").color(AMBER));
+            let what = if running == 1 { "1 job is".to_string() } else { format!("{running} jobs are") };
+            ui.label(format!("{what} still running. Closing Control Room stops them, which can leave an update or backup half done."));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Keep open").color(GREEN)).clicked() {
+                    self.close_asked = false;
+                }
+                if ui.button(RichText::new("Close anyway").color(RED)).clicked() {
+                    self.allow_close = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+    }
+
     fn confirm_modal(&mut self, ctx: &egui::Context) {
         let Some(pending) = &self.pending else { return };
         let (title, detail, danger) = (pending.title.clone(), pending.detail.clone(), pending.danger);
@@ -973,9 +1036,35 @@ fn job_output(ui: &mut egui::Ui, job: &exec::Job) {
         .stick_to_bottom(true)
         .show_rows(ui, row, job.lines.len(), |ui, range| {
             for line in &job.lines[range] {
-                ui.add(egui::Label::new(RichText::new(line).monospace()).extend());
+                ui.add(egui::Label::new(RichText::new(display_line(line)).monospace().color(output_color(line))).extend());
             }
         });
+}
+
+/// No loaded font has color emoji, so those become plain symbols.
+fn display_line(line: &str) -> std::borrow::Cow<'_, str> {
+    if line.contains('✅') || line.contains('\u{fe0f}') {
+        line.replace('✅', "✓").replace('\u{fe0f}', "").into()
+    } else {
+        line.into()
+    }
+}
+
+/// Job output: the ✓ / ⚠ markers update-all and clean-all print, then log words.
+fn output_color(line: &str) -> Color32 {
+    let lower = line.to_lowercase();
+    let trimmed = line.trim_start();
+    if trimmed.starts_with('✓') || trimmed.starts_with('✅') || lower.starts_with("done") || lower.starts_with("finished") {
+        GREEN
+    } else if lower.contains("restart recommended") {
+        RED
+    } else if trimmed.starts_with('⚠') || lower.contains("log out and back in") {
+        AMBER
+    } else if trimmed.starts_with('•') || lower.starts_with("updating ") {
+        CYAN
+    } else {
+        log_color(line)
+    }
 }
 
 fn log_color(line: &str) -> Color32 {
@@ -1089,6 +1178,12 @@ impl eframe::App for ControlRoom {
             self.refresh();
         }
         self.running_jobs = running;
+        // Jobs are children of the app: closing it would stop an update or backup midway.
+        if ctx.input(|i| i.viewport().close_requested()) && running > 0 && !self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_asked = true;
+        }
+        self.close_modal(&ctx, running);
         egui::Panel::left("nav").exact_size(215.0).show(ui, |ui| self.nav(ui));
         if let Some(notice) = self.notice.clone() {
             egui::Panel::bottom("notice").show(ui, |ui| {
@@ -1111,6 +1206,7 @@ impl eframe::App for ControlRoom {
                 }
             }
             Page::Syncthing => self.syncthing.ui(ui),
+            Page::Hardware => self.hardware.ui(ui),
             Page::Maintenance => {
                 for request in self.maintenance.ui(ui) {
                     self.handle_maintenance(&ctx, request);
@@ -1136,6 +1232,7 @@ fn start_page(registry: &Registry) -> Page {
         Some("network") => Page::Network,
         Some("syncthing") => Page::Syncthing,
         Some("maintenance") => Page::Maintenance,
+        Some("hardware") => Page::Hardware,
         Some("secrets") if SHOW_SECRETS => Page::Secrets,
         Some("scripts") => Page::Scripts,
         Some("activity") => Page::Activity,
@@ -1189,6 +1286,16 @@ fn main() -> eframe::Result {
             }
         }
         println!("total problems: {problems}");
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--hardware") {
+        match control_room_core::hardware::collect() {
+            Ok(report) => print!("{}", report.to_text()),
+            Err(error) => {
+                eprintln!("control-room: {error}");
+                std::process::exit(1);
+            }
+        }
         return Ok(());
     }
     if std::env::args().any(|a| a == "--network") {
@@ -1313,6 +1420,7 @@ fn main() -> eframe::Result {
         "control-room",
         options,
         Box::new(move |cc| {
+            install_fonts(&cc.egui_ctx);
             let mut app = ControlRoom::new(&cc.egui_ctx, registry, user_settings);
             app.page = page;
             if let Some((index, action)) = startup {
@@ -1326,6 +1434,39 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardware_page_shows_devices_with_versions() {
+        use egui_kittest::kittest::Queryable;
+        let report = control_room_core::hardware::parse(
+            "@@group System\n@@item Board|\nf:BIOS=F12\n@@group Graphics\n@@item Navi 48|GPU card1\nd:Driver=amdgpu\nf:VBIOS=113-EXT\nu:Update available=1 → 2\n@@group Storage\n@@item KINGSTON OM8|SSD\nf:Firmware=ECFK52.8\n",
+        );
+        let page = std::cell::RefCell::new(HardwarePage::with_report(report));
+        let mut harness = egui_kittest::Harness::new_ui(|ui| page.borrow_mut().ui(ui));
+        harness.run();
+        // Only System starts open; the rest are collapsed headers.
+        for text in ["System", "F12", "Graphics", "Storage", "Copy as text"] {
+            harness.get_by_label(text);
+        }
+        assert!(harness.query_by_label("Navi 48").is_none());
+        harness.get_by_label("Graphics").click();
+        harness.run();
+        for text in ["Navi 48", "amdgpu", "113-EXT", "1 → 2"] {
+            harness.get_by_label(text);
+        }
+        assert!(harness.query_by_label("KINGSTON OM8").is_none());
+    }
+
+    #[test]
+    fn job_output_colors_update_markers() {
+        assert_eq!(output_color("✓ system packages"), GREEN);
+        assert_eq!(output_color("⚠️  Flatpak apps failed"), AMBER);
+        assert_eq!(output_color("⟳ Restart recommended"), RED);
+        assert_eq!(output_color("Error: no space"), RED);
+        assert_eq!(display_line("⚠️  Flatpak apps failed"), "⚠  Flatpak apps failed");
+        assert_eq!(display_line("✅ All updates completed"), "✓ All updates completed");
+        assert_eq!(display_line("plain"), "plain");
+    }
 
     #[test]
     fn syncthing_page_asks_before_changing_a_conflict() {
@@ -1480,9 +1621,9 @@ mod tests {
         let status = Status {
             clean: maintenance::parse_clean(&["journal_bytes=3000000000", "journal_cap_bytes=1073741824", "coredump_bytes=700000000", "coredump_count=12"]),
             caches: vec![Cache {
-                path: "/home/u/.var/app/com.spotify.Client/cache".into(),
+                path: "/home/u/.var/app/org.mozilla.firefox/cache".into(),
                 bytes: 13_000_000_000,
-                kind: CacheKind::Flatpak("com.spotify.Client".into()),
+                kind: CacheKind::Flatpak("org.mozilla.firefox".into()),
             }],
             ..Default::default()
         };
@@ -1490,7 +1631,7 @@ mod tests {
         let requests = std::cell::RefCell::new(Vec::new());
         let mut harness = egui_kittest::Harness::new_ui(|ui| requests.borrow_mut().extend(page.ui(ui)));
         harness.run();
-        for text in ["Health helper not installed", "Install helper", "Journal", "Coredumps", "Spotify", "12.1 GB"] {
+        for text in ["Health helper not installed", "Install helper", "Journal", "Coredumps", "Firefox", "12.1 GB"] {
             harness.get_by_label(text);
         }
         harness.get_by_label("Clean up").click();

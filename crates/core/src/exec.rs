@@ -139,6 +139,15 @@ pub fn ask_claude_script(host: &Host, scope: Scope, unit: &str) -> String {
     format!("cd \"$HOME/dev/desktop-setup\" && \"$HOME/.local/bin/claude\" {}", quote(&prompt))
 }
 
+/// Password dialog for `sudo` in local jobs. Jobs have no terminal, and sudo
+/// then runs `SUDO_ASKPASS` by itself, so the password goes from the desktop's
+/// dialog straight to sudo and never through the app.
+pub fn askpass() -> Option<&'static str> {
+    ["/usr/bin/ksshaskpass", "/usr/libexec/openssh/ssh-askpass"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+}
+
 pub fn open_terminal(script: &str) -> Result<(), String> {
     let mut child = Command::new("kitty")
         .args(["--hold", "bash", "-c", script])
@@ -344,7 +353,16 @@ impl Jobs {
         let host = host.clone();
         let notify = Arc::new(notify);
         std::thread::spawn(move || {
-            let child = host_command(&host, &script)
+            let mut command = host_command(&host, &script);
+            if host.ssh.is_none()
+                && let Some(askpass) = std::env::var_os("SUDO_ASKPASS").map(PathBuf::from).or_else(|| askpass().map(PathBuf::from))
+            {
+                // Without a terminal of its own, sudo asks through the dialog even
+                // when the app was started from a terminal.
+                command = Command::new("setsid");
+                command.args(["-w", "bash", "-c", &script]).env("SUDO_ASKPASS", askpass);
+            }
+            let child = command
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
