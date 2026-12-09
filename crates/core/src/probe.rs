@@ -6,7 +6,6 @@ use std::time::Duration;
 
 const PROPS: &str = "Id,Description,LoadState,ActiveState,SubState,Result,UnitFileState,NextElapseUSecRealtime,LastTriggerUSec";
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Ok,
@@ -114,10 +113,7 @@ cat __HEALTH__ 2>/dev/null
             paths.join(" ")
         ));
     }
-    for (scope, section, flag) in [
-        (Scope::System, "units_system", ""),
-        (Scope::User, "units_user", " --user"),
-    ] {
+    for (scope, section, flag) in [(Scope::System, "units_system", ""), (Scope::User, "units_user", " --user")] {
         let mut units: Vec<String> = Vec::new();
         for service in services.iter().filter(|x| x.scope == scope) {
             for unit in [service.unit.clone(), service.worker_unit()] {
@@ -128,10 +124,7 @@ cat __HEALTH__ 2>/dev/null
         }
         if !units.is_empty() {
             let quoted: Vec<String> = units.iter().map(|u| quote(u)).collect();
-            s.push_str(&format!(
-                "echo @@{section}\nsystemctl{flag} show --no-pager -p {PROPS} {} 2>/dev/null\n",
-                quoted.join(" ")
-            ));
+            s.push_str(&format!("echo @@{section}\nsystemctl{flag} show --no-pager -p {PROPS} {} 2>/dev/null\n", quoted.join(" ")));
         }
     }
     for (index, check) in checks.iter().enumerate() {
@@ -216,20 +209,14 @@ pub fn parse_output(output: &str, checks: &[&Check]) -> Snapshot {
         }
         let start = i + 1;
         let mut end = start;
-        while end < lines.len()
-            && !(lines[end].starts_with("@@") && !lines[end].starts_with("@@rc "))
-        {
+        while end < lines.len() && !(lines[end].starts_with("@@") && !lines[end].starts_with("@@rc ")) {
             end += 1;
         }
         let body = &lines[start..end];
         match header {
             "@@metrics" => parse_metrics(body, &mut snap.metrics),
             "@@failed" => {
-                snap.failed = body
-                    .iter()
-                    .filter_map(|l| parse_scoped(l))
-                    .filter(|(_, unit)| !is_transient_app(unit))
-                    .collect();
+                snap.failed = body.iter().filter_map(|l| parse_scoped(l)).filter(|(_, unit)| !is_transient_app(unit)).collect();
             }
             "@@discover" => {
                 snap.discovered = body.iter().filter_map(|l| parse_discovered(l)).collect();
@@ -255,16 +242,8 @@ pub fn parse_output(output: &str, checks: &[&Check]) -> Snapshot {
                 if let Some(index) = other.strip_prefix("@@check ").and_then(|n| n.parse::<usize>().ok())
                     && let Some(check) = checks.get(index)
                 {
-                    let rc = body
-                        .iter()
-                        .find_map(|l| l.strip_prefix("@@rc "))
-                        .and_then(|n| n.trim().parse::<i32>().ok())
-                        .unwrap_or(2);
-                    let detail = body
-                        .iter()
-                        .find(|l| !l.starts_with("@@rc "))
-                        .map(|l| l.to_string())
-                        .unwrap_or_default();
+                    let rc = body.iter().find_map(|l| l.strip_prefix("@@rc ")).and_then(|n| n.trim().parse::<i32>().ok()).unwrap_or(2);
+                    let detail = body.iter().find(|l| !l.starts_with("@@rc ")).map(|l| l.to_string()).unwrap_or_default();
                     let level = match rc {
                         0 => Level::Ok,
                         1 => Level::Warn,
@@ -280,16 +259,10 @@ pub fn parse_output(output: &str, checks: &[&Check]) -> Snapshot {
 }
 
 fn parse_ostree(body: &[&str]) -> Option<PendingUpdate> {
-    let value = |key: &str| {
-        body.iter().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::to_string)
-    };
+    let value = |key: &str| body.iter().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::to_string);
     let now: u64 = value("now")?.parse().ok()?;
     let built: u64 = value("staged_ts")?.parse().ok()?;
-    Some(PendingUpdate {
-        current: value("booted")?,
-        next: value("staged")?,
-        age_days: now.saturating_sub(built) / 86_400,
-    })
+    Some(PendingUpdate { current: value("booted")?, next: value("staged")?, age_days: now.saturating_sub(built) / 86_400 })
 }
 
 fn parse_metrics(body: &[&str], m: &mut Metrics) {
@@ -354,24 +327,17 @@ pub fn service_level(snap: &Snapshot, service: &Service) -> (Level, String) {
 }
 
 fn starts_automatically(unit: &UnitState) -> bool {
-    matches!(
-        unit.file_state.as_str(),
-        "enabled" | "enabled-runtime" | "static" | "alias" | "generated" | "transient" | "indirect"
-    )
+    matches!(unit.file_state.as_str(), "enabled" | "enabled-runtime" | "static" | "alias" | "generated" | "transient" | "indirect")
 }
 
 pub fn autostart_enabled(snap: &Snapshot, service: &Service) -> bool {
-    snap.units
-        .get(&(service.scope, service.unit.clone()))
-        .is_some_and(|u| u.file_state.starts_with("enabled"))
+    snap.units.get(&(service.scope, service.unit.clone())).is_some_and(|u| u.file_state.starts_with("enabled"))
 }
 
 /// Only these states can be switched. Generated units (Podman quadlets) and
 /// static units have no install rule for `systemctl enable` to act on.
 pub fn can_toggle_autostart(snap: &Snapshot, service: &Service) -> bool {
-    snap.units
-        .get(&(service.scope, service.unit.clone()))
-        .is_some_and(|u| matches!(u.file_state.as_str(), "enabled" | "disabled"))
+    snap.units.get(&(service.scope, service.unit.clone())).is_some_and(|u| matches!(u.file_state.as_str(), "enabled" | "disabled"))
 }
 
 /// Reminder text once a staged update has been waiting long enough.
@@ -454,7 +420,7 @@ pub fn findings(snap: &Snapshot, services: &[&Service], restart_days: u64) -> Ve
             }
         }
     }
-    out.sort_by(|a, b| b.level.cmp(&a.level));
+    out.sort_by_key(|a| std::cmp::Reverse(a.level));
     out
 }
 
@@ -465,12 +431,7 @@ pub fn unclassified(snap: &Snapshot, services: &[&Service]) -> Vec<(Scope, Strin
         known.insert((service.scope, service.unit.clone()));
         known.insert((service.scope, service.worker_unit()));
     }
-    let mut out: Vec<_> = snap
-        .discovered
-        .iter()
-        .filter(|entry| !known.contains(*entry))
-        .cloned()
-        .collect();
+    let mut out: Vec<_> = snap.discovered.iter().filter(|entry| !known.contains(*entry)).cloned().collect();
     out.sort_by(|a, b| a.1.cmp(&b.1));
     out.dedup();
     out
@@ -559,9 +520,8 @@ mod tests {
 
     #[test]
     fn staged_update_triggers_reminder_after_threshold() {
-        let output = |built: u64| {
-            format!("@@metrics\nuptime_s=864000\n@@ostree\nnow=1000000\nstaged=45.1\nstaged_ts={built}\nbooted=44.1\n")
-        };
+        let output =
+            |built: u64| format!("@@metrics\nuptime_s=864000\n@@ostree\nnow=1000000\nstaged=45.1\nstaged_ts={built}\nbooted=44.1\n");
         assert!(restart_reminder(&parse_output(&output(1_000_000 - 2 * 86_400), &[]), 3).is_none());
         let text = restart_reminder(&parse_output(&output(1_000_000 - 4 * 86_400), &[]), 3).unwrap();
         assert_eq!(text, "45.1 is ready (4 days old). Running 44.1, up 10 days.");
@@ -572,7 +532,8 @@ mod tests {
     fn disabled_optional_unit_reads_as_off() {
         let mut unit = service("m.path");
         unit.expect = Expect::Any;
-        let output = "@@units_system\nId=m.path\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\nUnitFileState=linked\n";
+        let output =
+            "@@units_system\nId=m.path\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\nUnitFileState=linked\n";
         let snap = parse_output(output, &[]);
         assert_eq!(service_level(&snap, &unit), (Level::Idle, "off (not enabled)".to_string()));
         assert!(!autostart_enabled(&snap, &unit));
@@ -581,10 +542,8 @@ mod tests {
     #[test]
     fn unclassified_skips_timer_workers() {
         let timer = service("b.timer");
-        let snap = Snapshot {
-            discovered: vec![(Scope::System, "b.service".into()), (Scope::System, "new.service".into())],
-            ..Default::default()
-        };
+        let snap =
+            Snapshot { discovered: vec![(Scope::System, "b.service".into()), (Scope::System, "new.service".into())], ..Default::default() };
         assert_eq!(unclassified(&snap, &[&timer]), vec![(Scope::System, "new.service".to_string())]);
     }
 

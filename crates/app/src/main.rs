@@ -1,7 +1,6 @@
 mod hardware_page;
 mod maintenance_page;
 mod network_page;
-mod secrets_page;
 mod syncthing_page;
 
 use control_room_core::exec::{self, JobStatus, Jobs};
@@ -10,21 +9,15 @@ use control_room_core::probe::{self, Level, Snapshot};
 use control_room_core::registry::{Action, Host, Registry, Risk, Scope, Service};
 use control_room_core::scripts::{self, Script};
 use control_room_core::settings::{self, Settings};
-use control_room_core::vault;
 use eframe::egui::{self, Color32, RichText};
 use hardware_page::HardwarePage;
 use maintenance_page::{MaintenancePage, Request};
 use network_page::NetworkPage;
-use secrets_page::SecretsPage;
-use syncthing_page::SyncthingPage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-
-/// Secrets is parked: its code stays, but it is hidden from the app.
-const SHOW_SECRETS: bool = false;
+use syncthing_page::SyncthingPage;
 
 const GREEN: Color32 = Color32::from_rgb(76, 201, 128);
 const AMBER: Color32 = Color32::from_rgb(240, 180, 60);
@@ -147,7 +140,6 @@ enum Page {
     Syncthing,
     Maintenance,
     Hardware,
-    Secrets,
     Scripts,
     Activity,
     Options,
@@ -190,7 +182,6 @@ struct ControlRoom {
     syncthing: SyncthingPage,
     maintenance: MaintenancePage,
     hardware: HardwarePage,
-    secrets: SecretsPage,
     failure_logs: Arc<Mutex<HashMap<LogKey, FailureLog>>>,
     open_logs: HashSet<LogKey>,
 }
@@ -222,9 +213,7 @@ impl ControlRoom {
                         }
                     }
                     ctx.request_repaint();
-                    let secs = shared.lock().map_or(30, |s| {
-                        if host.ssh.is_some() { s.remote_poll_secs } else { s.local_poll_secs }
-                    });
+                    let secs = shared.lock().map_or(30, |s| if host.ssh.is_some() { s.remote_poll_secs } else { s.local_poll_secs });
                     match rx.recv_timeout(Duration::from_secs(secs)) {
                         Ok(()) | Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => break,
@@ -236,7 +225,6 @@ impl ControlRoom {
         let network = NetworkPage::new(ctx, &registry, shared_settings.clone());
         let syncthing = SyncthingPage::new(ctx);
         let maintenance = MaintenancePage::new(ctx, registry.clone());
-        let secrets = SecretsPage::new(ctx, vault::default_path(), shared_settings.clone());
         Self {
             registry,
             states,
@@ -260,7 +248,6 @@ impl ControlRoom {
             syncthing,
             maintenance,
             hardware: HardwarePage::new(),
-            secrets,
             failure_logs: Arc::default(),
             open_logs: HashSet::new(),
         }
@@ -275,10 +262,7 @@ impl ControlRoom {
         std::thread::spawn(move || {
             let result = exec::capture(&host, &script, Duration::from_secs(20));
             let entry = match result {
-                Ok(text) => FailureLog {
-                    lines: text.lines().map(exec::strip_ansi).collect(),
-                    ..Default::default()
-                },
+                Ok(text) => FailureLog { lines: text.lines().map(exec::strip_ansi).collect(), ..Default::default() },
                 Err(error) => FailureLog { error: Some(error), ..Default::default() },
             };
             if let Ok(mut logs) = logs.lock() {
@@ -307,17 +291,15 @@ impl ControlRoom {
             if let Some(error) = &log.error {
                 ui.colored_label(RED, error);
             }
-            egui::ScrollArea::both()
-                .id_salt(("failure_log", key))
-                .max_height(260.0)
-                .auto_shrink([false, true])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
+            egui::ScrollArea::both().id_salt(("failure_log", key)).max_height(260.0).auto_shrink([false, true]).stick_to_bottom(true).show(
+                ui,
+                |ui| {
                     for line in &log.lines {
                         let text = RichText::new(line).monospace().size(12.0).color(log_color(line));
                         ui.add(egui::Label::new(text).extend());
                     }
-                });
+                },
+            );
         });
     }
 
@@ -380,11 +362,8 @@ impl ControlRoom {
     }
 
     fn trigger_action(&mut self, ctx: &egui::Context, index: usize, action: &Action) {
-        let host = if action.local || action.network {
-            self.registry.hosts.iter().position(|h| h.ssh.is_none()).unwrap_or(index)
-        } else {
-            index
-        };
+        let host =
+            if action.local || action.network { self.registry.hosts.iter().position(|h| h.ssh.is_none()).unwrap_or(index) } else { index };
         let run = if action.terminal {
             Run::Terminal { script: action.run.clone() }
         } else {
@@ -435,12 +414,7 @@ impl ControlRoom {
     fn host_summary(&self, host: &Host) -> (Level, Vec<probe::Finding>) {
         let state = self.host_state(&host.id);
         if let Some(error) = state.error {
-            let finding = probe::Finding {
-                level: Level::Bad,
-                title: "Unreachable".into(),
-                detail: error,
-                unit: None,
-            };
+            let finding = probe::Finding { level: Level::Bad, title: "Unreachable".into(), detail: error, unit: None };
             return (Level::Bad, vec![finding]);
         }
         let Some(snapshot) = state.snapshot else { return (Level::Idle, Vec::new()) };
@@ -472,41 +446,20 @@ impl ControlRoom {
             });
         }
         let new_devices = self.network.new_devices();
-        let network_label = if new_devices > 0 {
-            RichText::new(format!("Network ({new_devices} new)")).color(AMBER)
-        } else {
-            RichText::new("Network")
-        };
+        let network_label =
+            if new_devices > 0 { RichText::new(format!("Network ({new_devices} new)")).color(AMBER) } else { RichText::new("Network") };
         ui.selectable_value(&mut self.page, Page::Network, network_label);
         let conflicts = self.syncthing.conflict_count();
-        let syncthing_label = if conflicts > 0 {
-            RichText::new(format!("Syncthing ({conflicts} to fix)")).color(AMBER)
-        } else {
-            RichText::new("Syncthing")
-        };
+        let syncthing_label =
+            if conflicts > 0 { RichText::new(format!("Syncthing ({conflicts} to fix)")).color(AMBER) } else { RichText::new("Syncthing") };
         ui.selectable_value(&mut self.page, Page::Syncthing, syncthing_label);
         let problems = self.maintenance_problems();
-        let maintenance_label = if problems > 0 {
-            RichText::new(format!("Maintenance ({problems})")).color(AMBER)
-        } else {
-            RichText::new("Maintenance")
-        };
+        let maintenance_label =
+            if problems > 0 { RichText::new(format!("Maintenance ({problems})")).color(AMBER) } else { RichText::new("Maintenance") };
         ui.selectable_value(&mut self.page, Page::Maintenance, maintenance_label);
         ui.selectable_value(&mut self.page, Page::Hardware, "Hardware");
-        if SHOW_SECRETS {
-            let secrets_label = if self.secrets.is_unlocked() {
-                RichText::new("Secrets (unlocked)").color(AMBER)
-            } else {
-                RichText::new("Secrets")
-            };
-            ui.selectable_value(&mut self.page, Page::Secrets, secrets_label);
-        }
         ui.selectable_value(&mut self.page, Page::Scripts, "Scripts");
-        let label = if self.running_jobs > 0 {
-            format!("Activity ({})", self.running_jobs)
-        } else {
-            "Activity".into()
-        };
+        let label = if self.running_jobs > 0 { format!("Activity ({})", self.running_jobs) } else { "Activity".into() };
         ui.selectable_value(&mut self.page, Page::Activity, label);
         let jobs = self.jobs.snapshot();
         let current = self.current_job(&jobs);
@@ -540,9 +493,7 @@ impl ControlRoom {
     }
 
     fn current_job(&self, jobs: &[exec::Job]) -> Option<u64> {
-        self.selected_job
-            .filter(|id| jobs.iter().any(|j| j.id == *id))
-            .or_else(|| jobs.first().map(|j| j.id))
+        self.selected_job.filter(|id| jobs.iter().any(|j| j.id == *id)).or_else(|| jobs.first().map(|j| j.id))
     }
 
     fn dock(&mut self, ui: &mut egui::Ui) {
@@ -605,8 +556,7 @@ impl ControlRoom {
                     metrics_row(ui, snapshot);
                 }
                 for finding in &findings {
-                    let key: Option<LogKey> =
-                        finding.unit.clone().map(|(scope, unit)| (host.id.clone(), scope, unit));
+                    let key: Option<LogKey> = finding.unit.clone().map(|(scope, unit)| (host.id.clone(), scope, unit));
                     ui.horizontal_wrapped(|ui| {
                         dot(ui, finding.level);
                         ui.label(RichText::new(&finding.title).strong().color(WHITE));
@@ -683,17 +633,13 @@ impl ControlRoom {
                 ui.add_space(8.0);
             }
 
-            let actions: Vec<_> =
-                self.registry.actions.iter().filter(|a| a.host == host.id && !a.network).cloned().collect();
+            let actions: Vec<_> = self.registry.actions.iter().filter(|a| a.host == host.id && !a.network).cloned().collect();
             if !actions.is_empty() {
                 section(ui, "Actions");
                 ui.horizontal_wrapped(|ui| {
                     for action in actions {
-                        let text = if action.risk == Risk::Danger {
-                            RichText::new(&action.name).color(RED)
-                        } else {
-                            RichText::new(&action.name)
-                        };
+                        let text =
+                            if action.risk == Risk::Danger { RichText::new(&action.name).color(RED) } else { RichText::new(&action.name) };
                         if ui.button(text).on_hover_text(&action.desc).clicked() {
                             self.trigger_action(ctx, index, &action);
                         }
@@ -711,30 +657,18 @@ impl ControlRoom {
             }
             for (group, members) in groups {
                 section(ui, &group);
-                egui::Grid::new(("services", &host.id, &group))
-                    .striped(true)
-                    .num_columns(4)
-                    .min_col_width(40.0)
-                    .show(ui, |ui| {
-                        for service in &members {
-                            self.service_row(ui, ctx, index, &host, &snapshot, service);
-                            ui.end_row();
-                        }
-                    });
+                egui::Grid::new(("services", &host.id, &group)).striped(true).num_columns(4).min_col_width(40.0).show(ui, |ui| {
+                    for service in &members {
+                        self.service_row(ui, ctx, index, &host, &snapshot, service);
+                        ui.end_row();
+                    }
+                });
                 ui.add_space(8.0);
             }
         });
     }
 
-    fn service_row(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        index: usize,
-        host: &Host,
-        snapshot: &Snapshot,
-        service: &Service,
-    ) {
+    fn service_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, index: usize, host: &Host, snapshot: &Snapshot, service: &Service) {
         let (level, label) = probe::service_level(snapshot, service);
         ui.horizontal(|ui| {
             dot(ui, level);
@@ -877,42 +811,63 @@ impl ControlRoom {
         let s = &mut self.settings;
         section(ui, "Activity history");
         egui::Grid::new("options_history").num_columns(3).spacing([18.0, 8.0]).show(ui, |ui| {
-            changed |= setting(ui, "Runs to keep", "Oldest runs are removed past this", &mut s.history_runs, settings::HISTORY_RUNS, " runs");
-            changed |= setting(ui, "Saved lines per run", "Only the latest lines of each run are kept", &mut s.history_lines, settings::HISTORY_LINES, " lines");
+            changed |=
+                setting(ui, "Runs to keep", "Oldest runs are removed past this", &mut s.history_runs, settings::HISTORY_RUNS, " runs");
+            changed |= setting(
+                ui,
+                "Saved lines per run",
+                "Only the latest lines of each run are kept",
+                &mut s.history_lines,
+                settings::HISTORY_LINES,
+                " lines",
+            );
         });
         ui.add_space(8.0);
         section(ui, "Refresh");
         egui::Grid::new("options_refresh").num_columns(3).spacing([18.0, 8.0]).show(ui, |ui| {
-            changed |= setting(ui, "Desktop", "How often this PC is checked", &mut s.local_poll_secs, settings::LOCAL_POLL, " s");
-            changed |= setting(ui, "homeserver", "How often homeserver is checked over SSH", &mut s.remote_poll_secs, settings::REMOTE_POLL, " s");
+            changed |= setting(ui, "This machine", "How often this machine is checked", &mut s.local_poll_secs, settings::LOCAL_POLL, " s");
+            changed |= setting(
+                ui,
+                "SSH hosts",
+                "How often hosts reached over SSH are checked",
+                &mut s.remote_poll_secs,
+                settings::REMOTE_POLL,
+                " s",
+            );
         });
         ui.add_space(8.0);
         section(ui, "Reminders");
         egui::Grid::new("options_reminders").num_columns(3).spacing([18.0, 8.0]).show(ui, |ui| {
-            changed |= setting(ui, "homeserver restart reminder", "Remind me when a downloaded update is this old", &mut s.restart_after_days, settings::RESTART_DAYS, " days");
+            changed |= setting(
+                ui,
+                "Restart reminder",
+                "Remind me when a downloaded update is this old",
+                &mut s.restart_after_days,
+                settings::RESTART_DAYS,
+                " days",
+            );
         });
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "Bazzite downloads updates in the background, but they only apply after a restart. \
-                 Once the waiting update's build is this old, homeserver shows \"Restart needed\" and \
-                 you get a desktop notification at 12:00 each day until it is restarted.",
+                "Image-based systems (rpm-ostree, such as Fedora Atomic or Bazzite) download updates in the \
+                 background, but they only apply after a restart. Once a host's waiting update is this old, \
+                 it shows \"Restart needed\" and you get a desktop notification at 12:00 each day until it is restarted.",
             )
             .color(GREY),
         );
         ui.add_space(8.0);
         section(ui, "Network");
         egui::Grid::new("options_network").num_columns(3).spacing([18.0, 8.0]).show(ui, |ui| {
-            changed |= setting(ui, "Device scan", "How often the Network page rescans while this app is open. A background check also runs every 5 minutes", &mut s.network_poll_secs, settings::NETWORK_POLL, " s");
+            changed |= setting(
+                ui,
+                "Device scan",
+                "How often the Network page rescans while this app is open. A background check also runs every 5 minutes",
+                &mut s.network_poll_secs,
+                settings::NETWORK_POLL,
+                " s",
+            );
         });
-        if SHOW_SECRETS {
-            ui.add_space(8.0);
-            section(ui, "Secrets");
-            egui::Grid::new("options_secrets").num_columns(3).spacing([18.0, 8.0]).show(ui, |ui| {
-                changed |= setting(ui, "Auto-lock", "Lock the vault after this long without using the Secrets page", &mut s.vault_lock_minutes, settings::VAULT_LOCK_MINUTES, " min");
-                changed |= setting(ui, "Clear clipboard", "Remove a copied secret after this long", &mut s.clipboard_clear_secs, settings::CLIPBOARD_CLEAR, " s");
-            });
-        }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             if ui.button("Reset to defaults").clicked() {
@@ -1030,24 +985,21 @@ fn status_label(ui: &mut egui::Ui, status: JobStatus) {
 
 fn job_output(ui: &mut egui::Ui, job: &exec::Job) {
     let row = ui.text_style_height(&egui::TextStyle::Monospace);
-    egui::ScrollArea::both()
-        .id_salt(("job_output", job.id))
-        .auto_shrink(false)
-        .stick_to_bottom(true)
-        .show_rows(ui, row, job.lines.len(), |ui, range| {
+    egui::ScrollArea::both().id_salt(("job_output", job.id)).auto_shrink(false).stick_to_bottom(true).show_rows(
+        ui,
+        row,
+        job.lines.len(),
+        |ui, range| {
             for line in &job.lines[range] {
                 ui.add(egui::Label::new(RichText::new(display_line(line)).monospace().color(output_color(line))).extend());
             }
-        });
+        },
+    );
 }
 
 /// No loaded font has color emoji, so those become plain symbols.
 fn display_line(line: &str) -> std::borrow::Cow<'_, str> {
-    if line.contains('✅') || line.contains('\u{fe0f}') {
-        line.replace('✅', "✓").replace('\u{fe0f}', "").into()
-    } else {
-        line.into()
-    }
+    if line.contains('✅') || line.contains('\u{fe0f}') { line.replace('✅', "✓").replace('\u{fe0f}', "").into() } else { line.into() }
 }
 
 /// Job output: the ✓ / ⚠ markers update-all and clean-all print, then log words.
@@ -1087,14 +1039,7 @@ fn age(secs: u64) -> String {
     }
 }
 
-fn setting<N: egui::emath::Numeric>(
-    ui: &mut egui::Ui,
-    name: &str,
-    hint: &str,
-    value: &mut N,
-    (min, max): (N, N),
-    unit: &str,
-) -> bool {
+fn setting<N: egui::emath::Numeric>(ui: &mut egui::Ui, name: &str, hint: &str, value: &mut N, (min, max): (N, N), unit: &str) -> bool {
     ui.label(RichText::new(name).strong().color(WHITE));
     let changed = ui
         .add(egui::DragValue::new(value).range(min..=max).suffix(unit).speed(0.25))
@@ -1172,7 +1117,6 @@ impl eframe::App for ControlRoom {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         ctx.request_repaint_after(Duration::from_secs(1));
-        self.secrets.tick(&ctx);
         let running = self.jobs.snapshot().iter().filter(|j| j.status == JobStatus::Running).count();
         if running < self.running_jobs {
             self.refresh();
@@ -1212,16 +1156,11 @@ impl eframe::App for ControlRoom {
                     self.handle_maintenance(&ctx, request);
                 }
             }
-            Page::Secrets => self.secrets.ui(ui),
             Page::Scripts => self.scripts_page(ui),
             Page::Activity => self.activity(ui),
             Page::Options => self.options_page(ui),
         });
         self.confirm_modal(&ctx);
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.secrets.shutdown();
     }
 }
 
@@ -1233,7 +1172,6 @@ fn start_page(registry: &Registry) -> Page {
         Some("syncthing") => Page::Syncthing,
         Some("maintenance") => Page::Maintenance,
         Some("hardware") => Page::Hardware,
-        Some("secrets") if SHOW_SECRETS => Page::Secrets,
         Some("scripts") => Page::Scripts,
         Some("activity") => Page::Activity,
         Some("options") => Page::Options,
@@ -1331,7 +1269,12 @@ fn main() -> eframe::Result {
         match path.and_then(|p| control_room_core::syncthing::load(&p)) {
             Ok(o) => {
                 let identical = o.conflicts.iter().filter(|c| c.identical == Some(true)).count();
-                println!("{} folders, {} devices, {} conflicts ({identical} exact duplicates)", o.folders.len(), o.peers.len(), o.conflicts.len());
+                println!(
+                    "{} folders, {} devices, {} conflicts ({identical} exact duplicates)",
+                    o.folders.len(),
+                    o.peers.len(),
+                    o.conflicts.len()
+                );
                 for c in &o.conflicts {
                     let newer_is_current = matches!((c.current_file, c.copy_file), (Some(a), Some(b)) if a.modified >= b.modified);
                     println!("  conflict: current is newer={newer_is_current}, lines only in current/copy={:?}", c.extra_lines);
@@ -1356,7 +1299,13 @@ fn main() -> eframe::Result {
             match exec::capture(host, &script, Duration::from_secs(60)) {
                 Ok(output) => {
                     let s = maintenance::parse_status(&home, &output);
-                    println!("{}: helper installed={} outdated={} scrubbing={}", host.name, s.helper_installed(), s.helper_outdated(), s.scrub_running());
+                    println!(
+                        "{}: helper installed={} outdated={} scrubbing={}",
+                        host.name,
+                        s.helper_installed(),
+                        s.helper_outdated(),
+                        s.scrub_running()
+                    );
                     if let Some(h) = &s.health {
                         for d in &h.disks {
                             println!("  disk {} {} {}: {:?}", d.name, d.kind(), d.model, d.verdict());
@@ -1487,7 +1436,13 @@ mod tests {
             extra_lines: Some((1, 2)),
         };
         let overview = Overview {
-            folders: vec![Folder { id: "notes".into(), label: "Notes".into(), kind: "sendreceive".into(), state: "idle".into(), ..Default::default() }],
+            folders: vec![Folder {
+                id: "notes".into(),
+                label: "Notes".into(),
+                kind: "sendreceive".into(),
+                state: "idle".into(),
+                ..Default::default()
+            }],
             peers: vec![Peer { name: "Phone".into(), connected: true, paused: false, completion: 100.0 }],
             conflicts: vec![conflict],
         };
@@ -1497,7 +1452,8 @@ mod tests {
         harness.get_by_label("1 file needs a decision");
         harness.get_by_label("Newer version");
         harness.get_by_label("Older version");
-        harness.get_by_label("Each version has something the other lacks: 2 lines only in newer, 1 line only in older. Merge to keep both.");
+        harness
+            .get_by_label("Each version has something the other lacks: 2 lines only in newer, 1 line only in older. Merge to keep both.");
         harness.get_by_label("Keep older").click();
         harness.run();
         harness.get_by_label("Keep the older version and move the newer version to the Trash?");
@@ -1545,69 +1501,14 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let mut page = NetworkPage::with_report(sample_report());
         assert!(!page.internet_down());
-        let actions: Vec<Action> = Registry::parse(include_str!("../../../registry.toml"))
-            .unwrap()
-            .actions
-            .into_iter()
-            .filter(|a| a.network)
-            .collect();
+        let actions: Vec<Action> =
+            Registry::parse(include_str!("../../../registry.example.toml")).unwrap().actions.into_iter().filter(|a| a.network).collect();
         let harness = egui_kittest::Harness::new_ui(|ui| {
             page.ui(ui, &actions);
         });
         for text in ["Visitor", "NEW", "Old tablet", "Mark as known", "Forget", "Restart modem"] {
             harness.get_by_label(text);
         }
-    }
-
-    #[test]
-    fn vault_page_creates_locks_rejects_and_reopens() {
-        use egui::accesskit::Role;
-        use egui_kittest::kittest::Queryable;
-        let dir = std::env::temp_dir().join(format!("control-room-ui-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("vault.age");
-        let shared = Arc::new(Mutex::new(Settings::default()));
-        let page = std::cell::RefCell::new(SecretsPage::new(&egui::Context::default(), Some(path.clone()), shared));
-        let mut harness = egui_kittest::Harness::new_ui(|ui| {
-            let mut page = page.borrow_mut();
-            let ctx = ui.ctx().clone();
-            page.tick(&ctx);
-            page.ui(ui);
-        });
-        fn settle(harness: &mut egui_kittest::Harness<'_>, label: &str) {
-            for _ in 0..1200 {
-                harness.step();
-                if harness.query_by_label(label).is_some() {
-                    harness.step();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            panic!("never showed {label}");
-        }
-        fn enter(harness: &mut egui_kittest::Harness<'_>, index: usize, text: &str) {
-            let field = harness.get_all_by_role(Role::PasswordInput).nth(index).unwrap();
-            field.focus();
-            harness.step();
-            harness.get_all_by_role(Role::PasswordInput).nth(index).unwrap().type_text(text);
-            harness.step();
-        }
-        harness.step();
-        enter(&mut harness, 0, "test password");
-        enter(&mut harness, 1, "test password");
-        harness.get_by_label("Create vault").click();
-        settle(&mut harness, "Nothing stored yet.");
-        assert!(path.exists());
-        harness.get_by_label("Lock").click();
-        settle(&mut harness, "Vault is locked");
-        enter(&mut harness, 0, "wrong password");
-        harness.get_by_label("Unlock").click();
-        settle(&mut harness, "Wrong password");
-        enter(&mut harness, 0, "test password");
-        harness.get_by_label("Unlock").click();
-        settle(&mut harness, "Nothing stored yet.");
-        drop(harness);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1619,7 +1520,12 @@ mod tests {
         )
         .unwrap();
         let status = Status {
-            clean: maintenance::parse_clean(&["journal_bytes=3000000000", "journal_cap_bytes=1073741824", "coredump_bytes=700000000", "coredump_count=12"]),
+            clean: maintenance::parse_clean(&[
+                "journal_bytes=3000000000",
+                "journal_cap_bytes=1073741824",
+                "coredump_bytes=700000000",
+                "coredump_count=12",
+            ]),
             caches: vec![Cache {
                 path: "/home/u/.var/app/org.mozilla.firefox/cache".into(),
                 bytes: 13_000_000_000,

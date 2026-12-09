@@ -67,18 +67,16 @@ fn size(bytes: u64) -> String {
 }
 
 fn banner(ui: &mut egui::Ui, tint: Color32, title: &str, detail: &str) {
-    egui::Frame::new()
-        .fill(tint.gamma_multiply(0.14))
-        .stroke(egui::Stroke::new(1.0, tint))
-        .corner_radius(6)
-        .inner_margin(10)
-        .show(ui, |ui| {
+    egui::Frame::new().fill(tint.gamma_multiply(0.14)).stroke(egui::Stroke::new(1.0, tint)).corner_radius(6).inner_margin(10).show(
+        ui,
+        |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(title).size(18.0).strong().color(tint));
             if !detail.is_empty() {
                 ui.label(RichText::new(detail).color(WHITE));
             }
-        });
+        },
+    );
 }
 
 fn folder_status(folder: &Folder) -> (Color32, String) {
@@ -328,9 +326,7 @@ impl SyncthingPage {
                 } else if ui
                     .add_enabled(
                         !working,
-                        egui::Button::new(
-                            RichText::new(format!("Clear {} exact duplicates", identical.len())).color(GREEN),
-                        ),
+                        egui::Button::new(RichText::new(format!("Clear {} exact duplicates", identical.len())).color(GREEN)),
                     )
                     .clicked()
                 {
@@ -406,24 +402,28 @@ impl SyncthingPage {
                         let pick = &mut view.picks[index];
                         index += 1;
                         let border = if pick.is_some() { GREEN } else { AMBER };
-                        egui::Frame::new()
-                            .stroke(egui::Stroke::new(1.0, border))
-                            .corner_radius(5)
-                            .inner_margin(7)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.columns(2, |columns| {
-                                    columns[0].label(RichText::new(current_name).strong().color(SKY));
-                                    code_block(&mut columns[0], current, SKY);
-                                    columns[1].label(RichText::new(copy_name).strong().color(AMBER));
-                                    code_block(&mut columns[1], copy, AMBER);
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.selectable_value(pick, Some(Pick::Current), RichText::new(format!("Use {}", short(current_name))).color(SKY));
-                                    ui.selectable_value(pick, Some(Pick::Copy), RichText::new(format!("Use {}", short(copy_name))).color(AMBER));
-                                    ui.selectable_value(pick, Some(Pick::Both), RichText::new("Use both").color(VIOLET));
-                                });
+                        egui::Frame::new().stroke(egui::Stroke::new(1.0, border)).corner_radius(5).inner_margin(7).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.columns(2, |columns| {
+                                columns[0].label(RichText::new(current_name).strong().color(SKY));
+                                code_block(&mut columns[0], current, SKY);
+                                columns[1].label(RichText::new(copy_name).strong().color(AMBER));
+                                code_block(&mut columns[1], copy, AMBER);
                             });
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    pick,
+                                    Some(Pick::Current),
+                                    RichText::new(format!("Use {}", short(current_name))).color(SKY),
+                                );
+                                ui.selectable_value(
+                                    pick,
+                                    Some(Pick::Copy),
+                                    RichText::new(format!("Use {}", short(copy_name))).color(AMBER),
+                                );
+                                ui.selectable_value(pick, Some(Pick::Both), RichText::new("Use both").color(VIOLET));
+                            });
+                        });
                         ui.add_space(3.0);
                     }
                 }
@@ -477,10 +477,8 @@ impl SyncthingPage {
         }
         let (shared, wake, config, repaint) = (self.state.clone(), self.wake.clone(), self.config.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let result = config
-                .ok_or("no Syncthing config".to_string())
-                .and_then(|c| Api::open(&c))
-                .and_then(|api| api.change_folder(&id, &change));
+            let result =
+                config.ok_or("no Syncthing config".to_string()).and_then(|c| Api::open(&c)).and_then(|api| api.change_folder(&id, &change));
             if let Ok(mut s) = shared.lock() {
                 s.working = false;
                 s.message = Some(match result {
@@ -539,12 +537,8 @@ impl SyncthingPage {
                         });
                 });
                 if mode != folder.kind {
-                    self.mode_change = Some(ModeChange {
-                        id: folder.id.clone(),
-                        label: folder.label.clone(),
-                        warning: mode_warning(folder, &mode),
-                        mode,
-                    });
+                    self.mode_change =
+                        Some(ModeChange { id: folder.id.clone(), label: folder.label.clone(), warning: mode_warning(folder, &mode), mode });
                 }
                 let mut keep = folder.versioning;
                 let text = RichText::new(if keep { "On" } else { "Off" }).color(if keep { GREEN } else { GREY });
@@ -554,7 +548,9 @@ impl SyncthingPage {
                 ui.end_row();
             }
         });
-        ui.label(RichText::new("Turning this on keeps up to 5 old versions per file for 30 days, in the folder's .stversions.").color(GREY));
+        ui.label(
+            RichText::new("Turning this on keeps up to 5 old versions per file for 30 days, in the folder's .stversions.").color(GREY),
+        );
         if let Some((id, keep)) = version_change {
             self.change_folder(ui.ctx(), id, FolderChange::Versioning(keep));
         }
@@ -607,8 +603,18 @@ fn advice(conflict: &Conflict) -> (Color32, String) {
     match (newer, older) {
         (0, 0) => (GREEN, "Both versions have the same lines, only their order or spacing differs.".into()),
         (_, 0) => (GREEN, format!("Safe to keep newer: it has everything in the older version, plus {}.", plural(newer))),
-        (0, _) => (AMBER, format!("The newer version is missing {} from the older one. Keep newer only if you removed them on purpose.", plural(older))),
-        _ => (AMBER, format!("Each version has something the other lacks: {} only in newer, {} only in older. Merge to keep both.", plural(newer), plural(older))),
+        (0, _) => (
+            AMBER,
+            format!("The newer version is missing {} from the older one. Keep newer only if you removed them on purpose.", plural(older)),
+        ),
+        _ => (
+            AMBER,
+            format!(
+                "Each version has something the other lacks: {} only in newer, {} only in older. Merge to keep both.",
+                plural(newer),
+                plural(older)
+            ),
+        ),
     }
 }
 
@@ -683,7 +689,7 @@ fn conflict_card(ui: &mut egui::Ui, conflict: &Conflict, asking: Option<Choice>,
             title: copy_name,
             tint: if copy_name == "Newer version" { GREEN } else { AMBER },
             file: copy,
-            device: Some(conflict.from.as_str()).filter(|_| devices_differ),
+            device: devices_differ.then_some(conflict.from.as_str()),
             path: &conflict.copy,
             keep: copy_keep,
         };
@@ -725,9 +731,7 @@ fn conflict_card(ui: &mut egui::Ui, conflict: &Conflict, asking: Option<Choice>,
         {
             intent = Some(Intent::Merge(conflict.clone()));
         }
-        if current.is_none()
-            && ui.add_enabled(!working, egui::Button::new(RichText::new("Discard this file").color(RED))).clicked()
-        {
+        if current.is_none() && ui.add_enabled(!working, egui::Button::new(RichText::new("Discard this file").color(RED))).clicked() {
             intent = Some(Intent::Ask(conflict.copy.clone(), Choice::KeepCurrent));
         }
         if !conflict.can_replace {

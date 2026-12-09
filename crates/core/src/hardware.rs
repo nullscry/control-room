@@ -108,14 +108,7 @@ pub fn parse(output: &str) -> Report {
 
 /// Runs the collector on this machine. Takes a few seconds (vulkaninfo, glxinfo, fwupd).
 pub fn collect() -> Result<Report, String> {
-    let local = crate::registry::Host {
-        id: "local".into(),
-        name: "local".into(),
-        ssh: None,
-        machine: None,
-        web: None,
-        disks: Vec::new(),
-    };
+    let local = crate::registry::Host { id: "local".into(), name: "local".into(), ssh: None, machine: None, web: None, disks: Vec::new() };
     let output = exec::capture(&local, SCRIPT, Duration::from_secs(60))?;
     let report = parse(&output);
     if report.groups.is_empty() { Err("the hardware script printed nothing".into()) } else { Ok(report) }

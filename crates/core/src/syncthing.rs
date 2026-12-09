@@ -280,13 +280,7 @@ fn find_copies(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn conflicts_in(
-    root: &Path,
-    folder_id: &str,
-    folder: &str,
-    can_replace: bool,
-    names: &HashMap<String, String>,
-) -> Vec<Conflict> {
+fn conflicts_in(root: &Path, folder_id: &str, folder: &str, can_replace: bool, names: &HashMap<String, String>) -> Vec<Conflict> {
     let mut list = Vec::new();
     for copy in find_copies(root) {
         let Some(file) = copy.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
@@ -340,11 +334,8 @@ pub fn load(config: &Path) -> Result<Overview, String> {
         if id == my_id {
             continue;
         }
-        let completion = api
-            .get(&format!("db/completion?device={}", encode(&id)))
-            .ok()
-            .and_then(|c| c["completion"].as_f64())
-            .unwrap_or(0.0);
+        let completion =
+            api.get(&format!("db/completion?device={}", encode(&id))).ok().and_then(|c| c["completion"].as_f64()).unwrap_or(0.0);
         peers.push(Peer {
             name: label,
             connected: connections["connections"][&id]["connected"].as_bool().unwrap_or(false),
@@ -403,24 +394,12 @@ pub fn load(config: &Path) -> Result<Overview, String> {
 
 /// Moves a file to the desktop Trash, where it can be restored.
 pub fn trash(path: &Path) -> Result<(), String> {
-    let output = Command::new("gio")
-        .args(["trash", "--"])
-        .arg(path)
-        .output()
-        .map_err(|e| format!("could not run gio: {e}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(format!("could not move {} to the Trash", path.display()))
-    }
+    let output = Command::new("gio").args(["trash", "--"]).arg(path).output().map_err(|e| format!("could not run gio: {e}"))?;
+    if output.status.success() { Ok(()) } else { Err(format!("could not move {} to the Trash", path.display())) }
 }
 
 /// Applies a choice. Stops without changes if either file differs from the last scan.
-pub fn resolve(
-    conflict: &Conflict,
-    choice: Choice,
-    trash: impl Fn(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+pub fn resolve(conflict: &Conflict, choice: Choice, trash: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     if info(&conflict.copy) != conflict.copy_file || conflict.copy_file.is_none() {
         return Err(format!("{} changed since the last check, nothing was touched", conflict.name));
     }
@@ -440,11 +419,9 @@ pub fn resolve(
                 trash(&conflict.original)?;
             }
             // A hard link refuses to overwrite anything that appeared in the meantime.
-            std::fs::hard_link(&conflict.copy, &conflict.original).map_err(|e| {
-                format!("could not restore {} ({e}). The old version is in the Trash", conflict.name)
-            })?;
-            std::fs::remove_file(&conflict.copy)
-                .map_err(|e| format!("{} was replaced, but its copy remains ({e})", conflict.name))
+            std::fs::hard_link(&conflict.copy, &conflict.original)
+                .map_err(|e| format!("could not restore {} ({e}). The old version is in the Trash", conflict.name))?;
+            std::fs::remove_file(&conflict.copy).map_err(|e| format!("{} was replaced, but its copy remains ({e})", conflict.name))
         }
     }
 }
@@ -468,18 +445,11 @@ pub fn read_versions(conflict: &Conflict) -> Result<(String, String), String> {
 }
 
 /// Saves merged text as the file and moves both old versions to the Trash.
-pub fn save_merged(
-    conflict: &Conflict,
-    text: &str,
-    trash: impl Fn(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+pub fn save_merged(conflict: &Conflict, text: &str, trash: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     if !conflict.can_replace {
         return Err("This folder only receives, so a merge would not reach your other devices".into());
     }
-    if conflict.current_file.is_none()
-        || info(&conflict.original) != conflict.current_file
-        || info(&conflict.copy) != conflict.copy_file
-    {
+    if conflict.current_file.is_none() || info(&conflict.original) != conflict.current_file || info(&conflict.copy) != conflict.copy_file {
         return Err(format!("{} changed since the last check, nothing was touched", conflict.name));
     }
     let file = conflict.original.file_name().ok_or("bad file name")?.to_string_lossy().into_owned();
@@ -592,7 +562,7 @@ mod tests {
             std::fs::remove_file(p).map_err(|e| e.to_string())
         })
         .unwrap();
-        assert_eq!(*trashed.borrow(), [conflict.copy.clone()]);
+        assert_eq!(*trashed.borrow(), std::slice::from_ref(&conflict.copy));
         assert_eq!(std::fs::read_to_string(&conflict.original).unwrap(), "mine");
         std::fs::remove_dir_all(dir).unwrap();
     }

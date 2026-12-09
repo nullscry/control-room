@@ -146,10 +146,7 @@ impl HardwarePage {
                                         ui.add_space(14.0);
                                         ui.label(RichText::new(&field.label).color(GREY));
                                     });
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&field.value).monospace().color(kind_color(field.kind)))
-                                            .wrap(),
-                                    );
+                                    ui.add(egui::Label::new(RichText::new(&field.value).monospace().color(kind_color(field.kind))).wrap());
                                     ui.end_row();
                                 }
                             });

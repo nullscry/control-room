@@ -11,7 +11,6 @@ pub mod registry;
 pub mod scripts;
 pub mod settings;
 pub mod syncthing;
-pub mod vault;
 
 /// Anything matching this is never shown, probed or run.
 pub fn is_private(text: &str) -> bool {

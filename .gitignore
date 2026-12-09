@@ -1,1 +1,5 @@
 target/
+
+# The real registry lives in ~/.config/control-room (see registry.example.toml)
+/registry.toml
+CLAUDE.local.md

@@ -101,10 +101,7 @@ mod tests {
         let p = parts(A, B);
         assert_eq!(build(&p, &[Some(Pick::Current), Some(Pick::Current)]).unwrap(), A);
         assert_eq!(build(&p, &[Some(Pick::Copy), Some(Pick::Copy)]).unwrap(), B);
-        assert_eq!(
-            build(&p, &[Some(Pick::Both), Some(Pick::Copy)]).unwrap(),
-            "one\ntwo\nTWO\nthree\nfour\nfive\n"
-        );
+        assert_eq!(build(&p, &[Some(Pick::Both), Some(Pick::Copy)]).unwrap(), "one\ntwo\nTWO\nthree\nfour\nfive\n");
     }
 
     #[test]

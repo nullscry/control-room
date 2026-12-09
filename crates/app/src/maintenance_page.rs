@@ -91,7 +91,9 @@ impl MaintenancePage {
     pub fn with_status(registry: Arc<Registry>, home: &str, statuses: Vec<(&str, Status)>) -> Self {
         let map = statuses
             .into_iter()
-            .map(|(id, status)| (id.to_string(), HostStatus { status: Some(status), updated: Some(exec::unix_now()), ..Default::default() }))
+            .map(|(id, status)| {
+                (id.to_string(), HostStatus { status: Some(status), updated: Some(exec::unix_now()), ..Default::default() })
+            })
             .collect();
         Self { registry, state: Arc::new(Mutex::new(map)), wake: None, started: true, home: home.into() }
     }
@@ -290,7 +292,11 @@ impl MaintenancePage {
                     run: Run::Job {
                         host: index,
                         title: format!("Read disk health on {}", host.name),
-                        script: maintenance::start_unit_script(host, "control-room-health.service", "Reading disk health. Press Refresh in a few seconds."),
+                        script: maintenance::start_unit_script(
+                            host,
+                            "control-room-health.service",
+                            "Reading disk health. Press Refresh in a few seconds.",
+                        ),
                         long: false,
                     },
                 });
@@ -468,15 +474,10 @@ fn reclaimable(r: &CleanReport) -> u64 {
 pub fn human(bytes: u64) -> String {
     const MB: f64 = 1024.0 * 1024.0;
     let b = bytes as f64;
-    if b >= 1024.0 * MB {
-        format!("{:.1} GB", b / 1024.0 / MB)
-    } else {
-        format!("{:.0} MB", b / MB)
-    }
+    if b >= 1024.0 * MB { format!("{:.1} GB", b / 1024.0 / MB) } else { format!("{:.0} MB", b / MB) }
 }
 
 /// "Tue 2026-12-01 03:41:00 +03" becomes "Tue 2026-12-01".
 fn short_date(systemd: &str) -> String {
     systemd.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
 }
-

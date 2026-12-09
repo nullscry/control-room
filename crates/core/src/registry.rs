@@ -2,7 +2,7 @@ use crate::is_private;
 use serde::Deserialize;
 use std::path::PathBuf;
 
-const DEFAULT_REGISTRY: &str = include_str!("../../../registry.toml");
+const DEFAULT_REGISTRY: &str = include_str!("../../../registry.example.toml");
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -202,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn each_machine_sees_itself_and_homeserver() {
+    fn each_machine_sees_itself_and_the_shared_server() {
         for (machine, local) in [("my-desktop", "desktop"), ("my-laptop", "laptop")] {
             let r = Registry::parse(DEFAULT_REGISTRY).unwrap().for_machine(machine);
             let ids: Vec<&str> = r.hosts.iter().map(|h| h.id.as_str()).collect();
@@ -239,17 +239,14 @@ mod tests {
 
     #[test]
     fn private_entries_are_dropped() {
-        let r = Registry::parse(
-            "[[host]]\nid='a'\nname='A'\n[[action]]\nhost='a'\nname='x'\nrisk='safe'\nrun='example-private'\n",
-        )
-        .unwrap();
+        let r = Registry::parse("[[host]]\nid='a'\nname='A'\n[[action]]\nhost='a'\nname='x'\nrisk='safe'\nrun='example-private'\n").unwrap();
         assert!(r.actions.is_empty());
     }
 
     #[test]
     fn timer_worker_is_its_service() {
         let r = Registry::parse(DEFAULT_REGISTRY).unwrap();
-        let t = r.services.iter().find(|s| s.unit == "arr-fake-cleaner.timer").unwrap();
-        assert_eq!(t.worker_unit(), "arr-fake-cleaner.service");
+        let t = r.services.iter().find(|s| s.unit == "podman-auto-update.timer").unwrap();
+        assert_eq!(t.worker_unit(), "podman-auto-update.service");
     }
 }
