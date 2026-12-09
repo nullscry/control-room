@@ -134,10 +134,7 @@ fn clean_hostname(name: &str) -> Option<String> {
 }
 
 fn parse_ping(rest: &[&str]) -> Ping {
-    Ping {
-        loss: rest.first().and_then(|v| v.parse().ok()).unwrap_or(100.0),
-        avg_ms: rest.get(1).and_then(|v| v.parse().ok()),
-    }
+    Ping { loss: rest.first().and_then(|v| v.parse().ok()).unwrap_or(100.0), avg_ms: rest.get(1).and_then(|v| v.parse().ok()) }
 }
 
 fn parse_scan(output: &str) -> RawScan {
@@ -309,16 +306,12 @@ pub fn names_path(store: &Path) -> PathBuf {
     } else {
         None
     };
-    shared
-        .unwrap_or_else(|| store.parent().unwrap_or(Path::new(".")).join("shared"))
-        .join("device-names.json")
+    shared.unwrap_or_else(|| store.parent().unwrap_or(Path::new(".")).join("shared")).join("device-names.json")
 }
 
 fn read_names(path: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| "The shared device names file is damaged".to_string()),
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| "The shared device names file is damaged".to_string()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.to_string()),
     }
@@ -330,13 +323,7 @@ fn write_names(path: &Path, names: &BTreeMap<String, String>) -> Result<(), Stri
     let data = serde_json::to_vec_pretty(names).map_err(|e| e.to_string())?;
     // Syncthing ignores this temporary name.
     let temp = path.with_file_name(".syncthing.device-names.json.tmp");
-    let mut file = File::options()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
-        .open(&temp)
-        .map_err(|e| e.to_string())?;
+    let mut file = File::options().create(true).truncate(true).write(true).mode(0o600).open(&temp).map_err(|e| e.to_string())?;
     file.write_all(&data).and_then(|()| file.sync_all()).map_err(|e| e.to_string())?;
     std::fs::rename(&temp, path).map_err(|e| e.to_string())
 }
@@ -357,12 +344,7 @@ pub fn with_store<T>(path: &Path, change: impl FnOnce(&mut DeviceStore) -> T) ->
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path.with_extension("lock"))
-        .map_err(|e| e.to_string())?;
+    let lock = File::options().create(true).truncate(false).write(true).open(path.with_extension("lock")).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
     let mut store = match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
@@ -413,11 +395,7 @@ fn run_script(lookup_public_ip: bool) -> Result<String, String> {
 
 /// Returns the report and the devices seen for the first time. Background
 /// scans skip the public IP so they make no request to an outside service.
-pub fn scan(
-    path: &Path,
-    labels: &HashMap<String, String>,
-    lookup_public_ip: bool,
-) -> Result<(Report, Vec<Device>), String> {
+pub fn scan(path: &Path, labels: &HashMap<String, String>, lookup_public_ip: bool) -> Result<(Report, Vec<Device>), String> {
     let raw = parse_scan(&run_script(lookup_public_ip)?);
     if let Some(error) = raw.error.clone() {
         return Err(error);
@@ -453,9 +431,8 @@ pub fn rename(path: &Path, mac: &str, name: &str) -> Result<(), String> {
         if !shared_file.parent().is_some_and(Path::is_dir) {
             return Ok(());
         }
-        let mut names = read_names(&shared_file)?.unwrap_or_else(|| {
-            store.devices.iter().filter_map(|(m, d)| Some((m.clone(), d.name.clone()?))).collect()
-        });
+        let mut names = read_names(&shared_file)?
+            .unwrap_or_else(|| store.devices.iter().filter_map(|(m, d)| Some((m.clone(), d.name.clone()?))).collect());
         match &new_name {
             Some(value) => names.insert(mac.to_string(), value.clone()),
             None => names.remove(mac),
@@ -525,7 +502,10 @@ mod tests {
         let raw = parse_scan(SAMPLE);
         let mut store = DeviceStore::default();
         merge(&mut store, &raw, &HashMap::new(), 100);
-        store.devices.insert("00:00:00:00:00:01".into(), Known { ip: "192.168.0.50".into(), last_seen: 50, acknowledged: true, ..Default::default() });
+        store.devices.insert(
+            "00:00:00:00:00:01".into(),
+            Known { ip: "192.168.0.50".into(), last_seen: 50, acknowledged: true, ..Default::default() },
+        );
         let report = build_report(&store, &raw, &HashMap::new(), 100);
         let by_ip = |ip: &str| report.devices.iter().find(|d| d.ip == ip).unwrap();
         assert_eq!(by_ip("192.168.0.25").name, "This PC");

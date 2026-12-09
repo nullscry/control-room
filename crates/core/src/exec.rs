@@ -37,12 +37,8 @@ pub fn host_command(host: &Host, script: &str) -> Command {
 
 /// Runs a script and returns stdout, killing it after the timeout.
 pub fn capture(host: &Host, script: &str, timeout: Duration) -> Result<String, String> {
-    let mut child = host_command(host, script)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let mut child =
+        host_command(host, script).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let mut stderr = child.stderr.take().ok_or("no stderr")?;
     let out = std::thread::spawn(move || {
@@ -143,9 +139,7 @@ pub fn ask_claude_script(host: &Host, scope: Scope, unit: &str) -> String {
 /// then runs `SUDO_ASKPASS` by itself, so the password goes from the desktop's
 /// dialog straight to sudo and never through the app.
 pub fn askpass() -> Option<&'static str> {
-    ["/usr/bin/ksshaskpass", "/usr/libexec/openssh/ssh-askpass"]
-        .into_iter()
-        .find(|p| std::path::Path::new(p).exists())
+    ["/usr/bin/ksshaskpass", "/usr/libexec/openssh/ssh-askpass"].into_iter().find(|p| std::path::Path::new(p).exists())
 }
 
 pub fn open_terminal(script: &str) -> Result<(), String> {
@@ -211,9 +205,7 @@ pub struct Job {
 }
 
 pub fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 struct JobStore {
@@ -252,10 +244,7 @@ impl Jobs {
             }
         }
         let next_id = jobs.iter().map(|j| j.id).max().unwrap_or(0);
-        Self {
-            inner: Arc::new(Mutex::new(JobStore { next_id, jobs, max_runs, saved_lines, path })),
-            save_lock: Arc::default(),
-        }
+        Self { inner: Arc::new(Mutex::new(JobStore { next_id, jobs, max_runs, saved_lines, path })), save_lock: Arc::default() }
     }
 
     pub fn snapshot(&self) -> Vec<Job> {
@@ -285,10 +274,7 @@ impl Jobs {
             let saved: Vec<Job> = guard
                 .jobs
                 .iter()
-                .map(|job| Job {
-                    lines: job.lines[job.lines.len().saturating_sub(keep)..].to_vec(),
-                    ..job.clone()
-                })
+                .map(|job| Job { lines: job.lines[job.lines.len().saturating_sub(keep)..].to_vec(), ..job.clone() })
                 .collect();
             (guard.path.clone(), saved)
         }) else {
@@ -329,21 +315,12 @@ impl Jobs {
     }
 
     /// Runs a script in the background, streaming its output into the job.
-    pub fn spawn(
-        &self,
-        host: &Host,
-        title: String,
-        script: String,
-        notify: impl Fn() + Send + Sync + 'static,
-    ) -> u64 {
+    pub fn spawn(&self, host: &Host, title: String, script: String, notify: impl Fn() + Send + Sync + 'static) -> u64 {
         let id = {
             let mut guard = self.inner.lock().expect("jobs lock");
             guard.next_id += 1;
             let id = guard.next_id;
-            guard.jobs.insert(
-                0,
-                Job { id, title, lines: Vec::new(), status: JobStatus::Running, started: unix_now() },
-            );
+            guard.jobs.insert(0, Job { id, title, lines: Vec::new(), status: JobStatus::Running, started: unix_now() });
             let max_runs = guard.max_runs;
             guard.jobs.truncate(max_runs);
             id
@@ -362,11 +339,7 @@ impl Jobs {
                 command = Command::new("setsid");
                 command.args(["-w", "bash", "-c", &script]).env("SUDO_ASKPASS", askpass);
             }
-            let child = command
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn();
+            let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
             let mut child = match child {
                 Ok(child) => child,
                 Err(e) => {
@@ -377,10 +350,8 @@ impl Jobs {
                 }
             };
             let mut readers = Vec::new();
-            let streams: [Option<Box<dyn Read + Send>>; 2] = [
-                child.stdout.take().map(|s| Box::new(s) as _),
-                child.stderr.take().map(|s| Box::new(s) as _),
-            ];
+            let streams: [Option<Box<dyn Read + Send>>; 2] =
+                [child.stdout.take().map(|s| Box::new(s) as _), child.stderr.take().map(|s| Box::new(s) as _)];
             for stream in streams.into_iter().flatten() {
                 let jobs = jobs.clone();
                 let notify = notify.clone();
@@ -419,13 +390,7 @@ mod tests {
     }
 
     fn job(id: u64, status: JobStatus, lines: usize) -> Job {
-        Job {
-            id,
-            title: format!("job {id}"),
-            lines: (0..lines).map(|n| n.to_string()).collect(),
-            status,
-            started: 100,
-        }
+        Job { id, title: format!("job {id}"), lines: (0..lines).map(|n| n.to_string()).collect(), status, started: 100 }
     }
 
     #[test]

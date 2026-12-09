@@ -67,10 +67,7 @@ mod tests {
 
     #[test]
     fn prefers_desc_header() {
-        assert_eq!(
-            description("#!/bin/bash\n# other\n# desc: real one\n").as_deref(),
-            Some("real one")
-        );
+        assert_eq!(description("#!/bin/bash\n# other\n# desc: real one\n").as_deref(), Some("real one"));
         assert_eq!(description("#!/bin/bash\n# fallback\n").as_deref(), Some("fallback"));
         assert_eq!(description("#!/bin/bash\nset -e\n"), None);
     }

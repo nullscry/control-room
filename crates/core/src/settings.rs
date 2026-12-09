@@ -10,8 +10,6 @@ pub const LOCAL_POLL: (u64, u64) = (3, 300);
 pub const REMOTE_POLL: (u64, u64) = (10, 600);
 pub const RESTART_DAYS: (u64, u64) = (1, 30);
 pub const NETWORK_POLL: (u64, u64) = (30, 3600);
-pub const VAULT_LOCK_MINUTES: (u64, u64) = (1, 60);
-pub const CLIPBOARD_CLEAR: (u64, u64) = (10, 300);
 
 /// User options, stored outside the dotfiles repo because the app rewrites them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,8 +21,6 @@ pub struct Settings {
     pub remote_poll_secs: u64,
     pub restart_after_days: u64,
     pub network_poll_secs: u64,
-    pub vault_lock_minutes: u64,
-    pub clipboard_clear_secs: u64,
 }
 
 impl Default for Settings {
@@ -36,8 +32,6 @@ impl Default for Settings {
             remote_poll_secs: 30,
             restart_after_days: 3,
             network_poll_secs: 120,
-            vault_lock_minutes: 5,
-            clipboard_clear_secs: 30,
         }
     }
 }
@@ -50,8 +44,6 @@ impl Settings {
         self.remote_poll_secs = self.remote_poll_secs.clamp(REMOTE_POLL.0, REMOTE_POLL.1);
         self.restart_after_days = self.restart_after_days.clamp(RESTART_DAYS.0, RESTART_DAYS.1);
         self.network_poll_secs = self.network_poll_secs.clamp(NETWORK_POLL.0, NETWORK_POLL.1);
-        self.vault_lock_minutes = self.vault_lock_minutes.clamp(VAULT_LOCK_MINUTES.0, VAULT_LOCK_MINUTES.1);
-        self.clipboard_clear_secs = self.clipboard_clear_secs.clamp(CLIPBOARD_CLEAR.0, CLIPBOARD_CLEAR.1);
         self
     }
 
@@ -113,6 +105,13 @@ mod tests {
     #[test]
     fn missing_keys_use_defaults() {
         let s: Settings = toml::from_str("history_runs = 12").unwrap();
+        assert_eq!(s, Settings { history_runs: 12, ..Default::default() });
+    }
+
+    #[test]
+    fn settings_saved_by_older_versions_still_load() {
+        // Older builds also stored vault options; they must not reset the rest.
+        let s: Settings = toml::from_str("history_runs = 12\nvault_lock_minutes = 5\nclipboard_clear_secs = 30").unwrap();
         assert_eq!(s, Settings { history_runs: 12, ..Default::default() });
     }
 }

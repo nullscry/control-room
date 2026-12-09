@@ -598,9 +598,17 @@ mod tests {
         let home = "/home/u";
         let forged = Cache { path: "/home/u/Documents".into(), bytes: 1, kind: CacheKind::Xdg };
         assert!(clear_cache_script(home, &forged).is_none());
-        let spotify = Cache { path: "/home/u/.var/app/com.spotify.Client/cache".into(), bytes: 1, kind: CacheKind::Flatpak("com.spotify.Client".into()) };
+        let spotify = Cache {
+            path: "/home/u/.var/app/com.spotify.Client/cache".into(),
+            bytes: 1,
+            kind: CacheKind::Flatpak("com.spotify.Client".into()),
+        };
         assert!(clear_cache_script(home, &spotify).is_none());
-        let real = Cache { path: "/home/u/.var/app/org.mozilla.firefox/cache".into(), bytes: 1, kind: CacheKind::Flatpak("org.mozilla.firefox".into()) };
+        let real = Cache {
+            path: "/home/u/.var/app/org.mozilla.firefox/cache".into(),
+            bytes: 1,
+            kind: CacheKind::Flatpak("org.mozilla.firefox".into()),
+        };
         let script = clear_cache_script(home, &real).unwrap();
         assert!(script.contains("flatpak ps"));
         assert!(script.contains("-mindepth 1 -delete"));

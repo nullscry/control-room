@@ -1,0 +1,191 @@
+# control-room registry: everything the panel knows about and may run.
+# Copy to ~/.config/control-room/registry.toml and edit. Changes apply on restart.
+# Without that file the app falls back to this example.
+#
+# expect = "active" raises an alarm when the unit is down; "any" only shows it.
+# risk   = "safe" runs at once; "confirm" and "danger" ask first.
+# checks = bash snippets. Exit 0 ok, 1 warning, anything else bad.
+#          The last output line is shown as the detail.
+
+# ---------- Hosts ----------
+# `machine` is a hostname: the entry only shows on that machine.
+# A host without `machine` (like the home server) shows everywhere.
+
+[[host]]
+id = "desktop"
+name = "Desktop"
+machine = "my-desktop"
+web = "http://127.0.0.1"
+disks = ["/", "/home"]
+
+[[host]]
+id = "laptop"
+name = "Laptop"
+machine = "my-laptop"
+web = "http://127.0.0.1"
+disks = ["/", "/home"]
+
+[[host]]
+id = "homeserver"
+name = "Home server"
+ssh = "homeserver"            # an alias from ~/.ssh/config
+web = "http://192.168.1.10"
+disks = ["/", "/srv/data"]
+
+# ---------- Desktop ----------
+
+[[service]]
+host = "desktop"
+unit = "syncthing.service"
+scope = "user"
+name = "Syncthing"
+group = "Sync"
+desc = "File sync with phone and laptop"
+port = 8384
+
+[[service]]
+host = "desktop"
+unit = "ollama.service"
+scope = "system"
+name = "Ollama"
+group = "AI"
+desc = "Local LLM server"
+port = 11434
+expect = "any"
+
+[[service]]
+host = "desktop"
+unit = "control-room-network.timer"
+scope = "user"
+name = "New device watch"
+group = "Network"
+desc = "Scans for new devices every 5 minutes"
+
+[[action]]
+host = "desktop"
+name = "Back up to HDD"
+desc = "Copies /home to the backup drive"
+risk = "confirm"
+terminal = true
+long_output = true
+run = '''
+dev=/dev/disk/by-label/backup
+[ -e "$dev" ] || { echo "Drive not detected. Nothing was changed."; exit 1; }
+rsync -aHAX --delete --info=progress2 "$HOME/" /run/media/"$USER"/backup/home/
+'''
+
+[[check]]
+host = "desktop"
+name = "HDD backup"
+fix = "Back up to HDD"
+run = '''
+stamp=/run/media/$USER/backup/home/.last-backup
+[ -e "$stamp" ] || { echo "never backed up"; exit 2; }
+days=$(( ($(date +%s) - $(stat -c %Y "$stamp")) / 86400 ))
+echo "$days days ago"
+[ "$days" -le 7 ] || exit 1
+'''
+
+# ---------- Laptop ----------
+
+[[service]]
+host = "laptop"
+unit = "syncthing.service"
+scope = "user"
+name = "Syncthing"
+group = "Sync"
+desc = "File sync with phone and desktop"
+port = 8384
+
+[[action]]
+host = "laptop"
+name = "Back up to HDD"
+desc = "Copies /home to the backup drive"
+risk = "confirm"
+terminal = true
+long_output = true
+run = '''
+dev=/dev/disk/by-label/backup
+[ -e "$dev" ] || { echo "Drive not detected. Nothing was changed."; exit 1; }
+rsync -aHAX --delete --info=progress2 "$HOME/" /run/media/"$USER"/backup/home/
+'''
+
+[[check]]
+host = "laptop"
+name = "HDD backup"
+fix = "Back up to HDD"
+run = '''
+stamp=/run/media/$USER/backup/home/.last-backup
+[ -e "$stamp" ] || { echo "never backed up"; exit 2; }
+days=$(( ($(date +%s) - $(stat -c %Y "$stamp")) / 86400 ))
+echo "$days days ago"
+[ "$days" -le 7 ] || exit 1
+'''
+
+# ---------- Home server (over SSH) ----------
+
+[[service]]
+host = "homeserver"
+unit = "home-assistant.service"
+scope = "system"
+name = "Home Assistant"
+group = "Home"
+desc = "Home automation"
+port = 8123
+
+[[service]]
+host = "homeserver"
+unit = "nextcloud.service"
+scope = "user"
+name = "Nextcloud"
+group = "Home"
+desc = "File sync and sharing"
+port = 8080
+
+[[service]]
+host = "homeserver"
+unit = "podman-auto-update.timer"
+scope = "system"
+name = "Container updates"
+group = "System"
+desc = "Pulls newer container images daily"
+
+[[action]]
+host = "homeserver"
+name = "Update"
+desc = "Upgrades packages; a restart applies them"
+risk = "confirm"
+terminal = true
+long_output = true
+run = "sudo dnf upgrade -y"
+
+[[action]]
+host = "homeserver"
+name = "Reboot"
+desc = "Media and downloads stop for about a minute"
+risk = "danger"
+run = "sudo systemctl reboot"
+
+[[check]]
+host = "homeserver"
+name = "Failed units"
+run = '''
+n=$(systemctl --failed --no-legend | wc -l)
+echo "$n failed"
+[ "$n" -eq 0 ] || exit 1
+'''
+
+# ---------- Home network ----------
+# Network actions show on the Network page, and on the Overview while the
+# internet is down. They run on this machine.
+
+[[action]]
+host = "homeserver"
+name = "Restart modem"
+desc = "Everyone loses internet for about two minutes"
+risk = "danger"
+network = true
+run = '''
+curl -fsS -m 10 -X POST http://192.168.1.1/reboot || { echo "modem did not answer"; exit 1; }
+echo "Modem is restarting"
+'''

@@ -83,22 +83,11 @@ impl NetworkPage {
     #[cfg(test)]
     pub fn with_report(report: Report) -> Self {
         let state = NetState { report: Some(report), ..Default::default() };
-        Self {
-            state: Arc::new(Mutex::new(state)),
-            wake: None,
-            path: None,
-            show_offline: true,
-            renaming: None,
-            error: None,
-        }
+        Self { state: Arc::new(Mutex::new(state)), wake: None, path: None, show_offline: true, renaming: None, error: None }
     }
 
     pub fn new_devices(&self) -> usize {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|s| s.report.as_ref().map(|r| r.devices.iter().filter(|d| d.is_new).count()))
-            .unwrap_or(0)
+        self.state.lock().ok().and_then(|s| s.report.as_ref().map(|r| r.devices.iter().filter(|d| d.is_new).count())).unwrap_or(0)
     }
 
     fn update_device(&self, mac: &str, change: impl FnOnce(&mut Device)) {
@@ -111,11 +100,7 @@ impl NetworkPage {
 
     /// True when the last scan could not reach the internet at all.
     pub fn internet_down(&self) -> bool {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|s| s.report.as_ref().map(|r| r.internet_ping.avg_ms.is_none()))
-            .unwrap_or(false)
+        self.state.lock().ok().and_then(|s| s.report.as_ref().map(|r| r.internet_ping.avg_ms.is_none())).unwrap_or(false)
     }
 
     /// Draws the page. Returns a network action the user clicked.
@@ -298,7 +283,13 @@ fn connection(ui: &mut egui::Ui, report: &Report) {
         }
         ui.separator();
         if let Some(speed) = report.link_mbps {
-            let tint = if speed >= 1000 { GREEN } else if speed >= 100 { AMBER } else { RED };
+            let tint = if speed >= 1000 {
+                GREEN
+            } else if speed >= 100 {
+                AMBER
+            } else {
+                RED
+            };
             let text = if speed >= 1000 { format!("{:.1} Gb/s", speed as f32 / 1000.0) } else { format!("{speed} Mb/s") };
             metric(ui, "Link", text, report.iface.clone(), tint);
             ui.separator();
