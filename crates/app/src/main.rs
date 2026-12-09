@@ -1115,6 +1115,13 @@ fn metrics_row(ui: &mut egui::Ui, snapshot: &Snapshot) {
 
 impl eframe::App for ControlRoom {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl ControlRoom {
+    /// The whole window, kept apart from `eframe::Frame` so tests can drive it.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ctx.request_repaint_after(Duration::from_secs(1));
         let running = self.jobs.snapshot().iter().filter(|j| j.status == JobStatus::Running).count();
@@ -1546,6 +1553,207 @@ mod tests {
         harness.get_by_label("Clear").click();
         harness.run();
         assert!(matches!(requests.borrow().last(), Some(Request::Run { risk: Risk::Confirm, .. })));
+    }
+
+    /// The README screenshots: the whole window with sample data, no probes and
+    /// nothing read from this machine. Needs a GPU, so it only runs on request:
+    /// `cargo test -p control-room screenshots -- --ignored`
+    #[test]
+    #[ignore]
+    fn screenshots() {
+        use control_room_core::hardware;
+        use control_room_core::maintenance::{self, Cache, CacheKind, Status};
+        use control_room_core::syncthing::{Conflict, FileInfo, Folder, Overview, Peer};
+
+        let registry = Arc::new(Registry::parse(include_str!("../../../registry.example.toml")).unwrap().for_machine("my-desktop"));
+        let unit = |id: &str, active: &str, sub: &str, result: &str| {
+            format!("Id={id}\nLoadState=loaded\nActiveState={active}\nSubState={sub}\nResult={result}\nUnitFileState=enabled\n\n")
+        };
+        let gib = 1u64 << 30;
+        let desktop = format!(
+            "@@metrics\nload=2.10\ncores=16\nuptime_s=187000\nmem_total_kb=32000000\nmem_avail_kb=19500000\ntemp_mc=58000\nvram_total={}\nvram_used={}\n\
+             @@failed\n@@discover\n@@disks\n/dev/nvme0n1p3 {} {} 0 52% /\n/dev/nvme0n1p3 {} {} 0 52% /home\n\
+             @@units_system\n{}@@units_user\n{}{}@@check 0\n9 days ago\n@@rc 1\n",
+            16 * gib,
+            5 * gib,
+            1800 * gib,
+            940 * gib,
+            1800 * gib,
+            940 * gib,
+            unit("ollama.service", "active", "running", "success"),
+            unit("syncthing.service", "active", "running", "success"),
+            unit("control-room-network.timer", "active", "waiting", "success"),
+        );
+        let server = format!(
+            "@@metrics\nload=0.40\ncores=4\nuptime_s=1300000\nmem_total_kb=8000000\nmem_avail_kb=3100000\ntemp_mc=47000\n\
+             @@failed\n@@discover\n@@disks\n/dev/sda2 {} {} 0 20% /\n/dev/sdb1 {} {} 0 81% /srv/media\n\
+             @@units_system\n{}{}@@units_user\n{}@@check 0\n0 failed\n@@rc 0\n",
+            230 * gib,
+            46 * gib,
+            3700 * gib,
+            3000 * gib,
+            unit("jellyfin.service", "active", "running", "success"),
+            unit("podman-auto-update.timer", "active", "waiting", "success"),
+            unit("qbittorrent-nox.service", "active", "running", "success"),
+        );
+        let states: States = Arc::default();
+        for (id, output) in [("desktop", desktop), ("homeserver", server)] {
+            let checks: Vec<&control_room_core::registry::Check> = registry.checks.iter().filter(|c| c.host == id).collect();
+            let snapshot = probe::parse_output(&output, &checks);
+            states.lock().unwrap().insert(id.into(), HostState { snapshot: Some(snapshot), error: None, updated: Some(Instant::now()) });
+        }
+
+        let now = exec::unix_now();
+        let mut network = sample_report();
+        for device in &mut network.devices {
+            device.last_seen = if device.online { now } else { now - 3 * 86_400 };
+        }
+        network.devices.extend([
+            network::Device {
+                name: "Home server".into(),
+                ip: "10.0.0.10".into(),
+                mac: "00:00:00:00:00:10".into(),
+                ..network.devices[1].clone()
+            },
+            network::Device { name: "Phone".into(), ip: "10.0.0.23".into(), mac: "00:00:00:00:00:23".into(), ..network.devices[1].clone() },
+        ]);
+
+        let conflict = Conflict {
+            folder_id: "notes".into(),
+            folder: "Notes".into(),
+            name: "plan.md".into(),
+            original: "/nonexistent/plan.md".into(),
+            copy: "/nonexistent/plan.sync-conflict-20261101-101500-ABCDEFG.md".into(),
+            current_file: Some(FileInfo { size: 1830, modified: now - 5 * 3600 }),
+            copy_file: Some(FileInfo { size: 1912, modified: now - 2 * 3600 }),
+            from: "Laptop".into(),
+            current_from: Some("Phone".into()),
+            can_replace: true,
+            identical: Some(false),
+            extra_lines: Some((1, 4)),
+        };
+        let folder = |id: &str, label: &str, kind: &str| Folder {
+            id: id.into(),
+            label: label.into(),
+            kind: kind.into(),
+            state: "idle".into(),
+            ..Default::default()
+        };
+        let syncthing = SyncthingPage::with_overview(Overview {
+            folders: vec![folder("notes", "Notes", "sendreceive"), folder("photos", "Phone photos", "receiveonly")],
+            peers: vec![
+                Peer { name: "Laptop".into(), connected: true, paused: false, completion: 100.0 },
+                Peer { name: "Phone".into(), connected: false, paused: false, completion: 96.0 },
+            ],
+            conflicts: vec![conflict],
+        });
+
+        let health = maintenance::parse_health(&[
+            "version\t2",
+            &format!("collected\t{}", now - 3600),
+            "disk\tnvme0n1\tExample NVMe 2TB\t0\tok\t41\t3\t5210\t\t0\t611",
+            "disk\tsda\tExample HDD 4TB\t1\tok\t36\t\t20311\t0\t\t1402",
+            &format!("fs\t/\t0\t{}\tfinished\t0\t0", now - 9 * 86_400),
+        ]);
+        let timer = maintenance_timer();
+        let status = Status {
+            health,
+            clean: maintenance::parse_clean(&[
+                "journal_bytes=1900000000",
+                "journal_cap_bytes=1073741824",
+                "coredump_bytes=0",
+                "coredump_count=0",
+            ]),
+            caches: vec![
+                Cache { path: "/home/u/.cache/pip".into(), bytes: 2_400_000_000, kind: CacheKind::Xdg },
+                Cache {
+                    path: "/home/u/.var/app/org.mozilla.firefox/cache".into(),
+                    bytes: 1_100_000_000,
+                    kind: CacheKind::Flatpak("org.mozilla.firefox".into()),
+                },
+            ],
+            timers: [(maintenance::HEALTH_TIMER.to_string(), timer.clone()), (maintenance::SCRUB_TIMER.to_string(), timer)].into(),
+            ..Default::default()
+        };
+        let server_status = Status {
+            health: maintenance::parse_health(&[
+                "version\t2",
+                &format!("collected\t{}", now - 7200),
+                "disk\tsdb\tExample HDD 4TB\t1\tok\t39\t\t31877\t0\t\t210",
+            ]),
+            clean: maintenance::parse_clean(&[
+                "journal_bytes=420000000",
+                "journal_cap_bytes=1073741824",
+                "coredump_bytes=0",
+                "coredump_count=0",
+            ]),
+            timers: [(maintenance::HEALTH_TIMER.to_string(), maintenance_timer())].into(),
+            ..Default::default()
+        };
+        let maintenance =
+            MaintenancePage::with_status(registry.clone(), "/home/u", vec![("desktop", status), ("homeserver", server_status)]);
+
+        let hardware = HardwarePage::with_report(hardware::parse(
+            "@@group System\n@@item Example B650 board|Motherboard\nf:BIOS=F12\nv:Kernel=6.18.4\n\
+             @@group Graphics\n@@item Radeon RX 9070 XT|GPU card1\nd:Driver=amdgpu\nf:VBIOS=113-EXT\nv:Mesa=25.3.2\n\
+             @@group Storage\n@@item Example NVMe 2TB|SSD\nf:Firmware=3B2QGXA7\nu:Update available=3B2QGXA7 → 4B2QGXA7\n",
+        ));
+
+        let ctx = egui::Context::default();
+        let settings = Settings::default();
+        let mut app = ControlRoom {
+            registry: registry.clone(),
+            states,
+            wake: Vec::new(),
+            jobs: Jobs::load(None, settings.history_runs, settings.history_lines),
+            shared_settings: Arc::new(Mutex::new(settings.clone())),
+            settings,
+            settings_dirty: false,
+            running_jobs: 0,
+            page: Page::Overview,
+            pending: None,
+            scripts: Vec::new(),
+            script_args: HashMap::new(),
+            filter: String::new(),
+            selected_job: None,
+            dock_job: None,
+            close_asked: false,
+            allow_close: false,
+            notice: None,
+            network: NetworkPage::with_report(network),
+            syncthing,
+            maintenance,
+            hardware,
+            failure_logs: Arc::default(),
+            open_logs: HashSet::new(),
+        };
+        drop(ctx);
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
+        std::fs::create_dir_all(&dir).unwrap();
+        let pages = [
+            ("overview", Page::Overview),
+            ("host", Page::Host(0)),
+            ("network", Page::Network),
+            ("syncthing", Page::Syncthing),
+            ("maintenance", Page::Maintenance),
+            ("hardware", Page::Hardware),
+        ];
+        for (name, page) in pages {
+            app.page = page;
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1200.0, 700.0))
+                .with_theme(egui::Theme::Dark)
+                .with_context_setup(install_fonts)
+                .wgpu()
+                .build_ui(|ui| app.draw(ui));
+            harness.run_steps(4);
+            harness.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
+        }
+    }
+
+    fn maintenance_timer() -> probe::UnitState {
+        probe::UnitState { load: "loaded".into(), active: "active".into(), sub: "waiting".into(), ..Default::default() }
     }
 
     #[test]

@@ -2,6 +2,9 @@
 name = "control-room-core"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Probes, registry and jobs behind control-room"
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }

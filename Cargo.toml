@@ -5,6 +5,8 @@ members = ["crates/core", "crates/app"]
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nullscry/control-room"
 
 [profile.release]
 opt-level = 3
