@@ -72,7 +72,10 @@ Optional tools light up more of the app: `smartctl`, `jq` and `btrfs` for disk h
 ## Configure
 
 Describe your machines in `~/.config/control-room/registry.toml`. Start from
-[`registry.example.toml`](registry.example.toml), which shows every option:
+[`registry.example.toml`](registry.example.toml), which shows every option. It
+describes a desktop and a laptop that both run the app, plus a home server (any
+always-on box you reach over SSH) that both of them watch. Host ids and names are
+yours to choose:
 
 ```toml
 [[host]]
