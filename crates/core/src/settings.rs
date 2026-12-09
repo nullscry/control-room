@@ -28,8 +28,8 @@ impl Default for Settings {
         Self {
             history_runs: 30,
             history_lines: 1000,
-            local_poll_secs: 10,
-            remote_poll_secs: 30,
+            local_poll_secs: 60,
+            remote_poll_secs: 60,
             restart_after_days: 3,
             network_poll_secs: 120,
         }

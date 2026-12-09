@@ -213,7 +213,7 @@ impl ControlRoom {
                         }
                     }
                     ctx.request_repaint();
-                    let secs = shared.lock().map_or(30, |s| if host.ssh.is_some() { s.remote_poll_secs } else { s.local_poll_secs });
+                    let secs = shared.lock().map_or(60, |s| if host.ssh.is_some() { s.remote_poll_secs } else { s.local_poll_secs });
                     match rx.recv_timeout(Duration::from_secs(secs)) {
                         Ok(()) | Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => break,
