@@ -8,8 +8,8 @@ description = "Native control panel for the services, checks and maintenance of 
 
 [dependencies]
 control-room-core = { version = "0.1.0", path = "../core" }
-eframe = { version = "0.37.0", default-features = false, features = ["clipboard", "glow", "links", "wayland", "x11", "default_fonts"] }
+eframe = { version = "0.38.0", default-features = false, features = ["clipboard", "glow", "links", "wayland", "x11", "default_fonts"] }
 shlex = "2.0.1"
 
 [dev-dependencies]
-egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot"] }
+egui_kittest = { version = "0.38.0", features = ["wgpu", "snapshot"] }
