@@ -54,8 +54,8 @@ from one bash probe per host, run locally or over plain `ssh`.
 - **Risky things ask first.** Actions are `safe`, `confirm` or `danger`, and closing
   the window while jobs still run asks too, since the jobs would stop with it.
 - **Private by default.** Logs of local LLM servers such as Ollama are never fetched,
-  and any service can opt out with `logs = false`.
-  Command output and history are stored readable only by you.
+  and any service can opt out with `logs = false`. Command output and history are
+  stored readable only by you.
 
 ## Install
 

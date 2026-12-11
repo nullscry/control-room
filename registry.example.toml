@@ -10,7 +10,7 @@
 # ---------- Hosts ----------
 # This example describes a typical small setup: a desktop and a laptop, each
 # running the app, plus an always-on home server (a NAS, mini PC or old laptop
-# serving media and downloads) that both reach over SSH. Rename the hosts,
+# running home services) that both reach over SSH. Rename the hosts,
 # point `ssh` at your own ~/.ssh/config alias, and delete what you don't have.
 #
 # `machine` is a hostname: the entry only shows on that machine.
@@ -167,7 +167,7 @@ run = "sudo dnf upgrade -y"
 [[action]]
 host = "homeserver"
 name = "Reboot"
-desc = "Media and downloads stop for about a minute"
+desc = "Its services stop for about a minute"
 risk = "danger"
 run = "sudo systemctl reboot"
 
