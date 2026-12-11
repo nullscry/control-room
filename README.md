@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/nullscry/control-room/actions/workflows/ci.yml/badge.svg)](https://github.com/nullscry/control-room/actions/workflows/ci.yml)
 
+> Built with [Claude Code](https://claude.com/claude-code): I designed it and directed the work; Claude wrote most of the code.
+
 A native control panel for the few Linux machines you actually own: your desktop,
 your laptop and the little home server in the corner. One window shows what is
 running, what is broken and what needs attention, and lets you fix it with a click.
