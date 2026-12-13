@@ -6,7 +6,7 @@
 
 use crate::exec::quote;
 use crate::probe::{Level, UnitState};
-use crate::registry::{Host, Scope};
+use crate::registry::{CacheNote, CacheSafety, Host, Scope};
 use std::collections::HashMap;
 
 /// Bump with `VERSION` in `system/control-room-health` when its output changes.
@@ -296,26 +296,117 @@ impl Cache {
         }
     }
 
-    pub fn note(&self) -> String {
+    /// The folder name in ~/.cache or the Flatpak app id, which notes are keyed on.
+    fn key(&self) -> Option<&str> {
         match &self.kind {
-            CacheKind::Xdg => "~/.cache folder, rebuilt by its app. Close the app first".into(),
-            CacheKind::Flatpak(id) => format!("Flatpak cache of {id}. Refused while the app runs"),
-            CacheKind::SteamShaders => "Rebuilt per game, expect stutter on the first launch after".into(),
-            CacheKind::Trash => "Deleted files waiting in the Trash. Emptying cannot be undone".into(),
+            CacheKind::Xdg => self.path.trim_end_matches('/').rsplit('/').next(),
+            CacheKind::Flatpak(id) => Some(id),
+            CacheKind::SteamShaders | CacheKind::Trash => None,
+        }
+    }
+
+    /// What clearing this cache costs: the registry's note for this machine
+    /// first, then the built-in ones. `safety` is None for an unknown cache.
+    pub fn advice(&self, notes: &[CacheNote]) -> Advice {
+        let advice = |safety, note: &str| Advice { safety: Some(safety), note: note.to_string() };
+        if self.key().is_some_and(holds_user_data) {
+            return advice(CacheSafety::Keep, "Holds Spotify's offline downloads, so it is never cleared");
+        }
+        let key = self.key().unwrap_or("");
+        if let Some(n) = notes.iter().find(|n| n.name.eq_ignore_ascii_case(key)) {
+            return advice(n.safety, &n.desc);
+        }
+        match &self.kind {
+            CacheKind::SteamShaders => advice(CacheSafety::Slow, "Rebuilt per game, expect stutter on the first launch after"),
+            CacheKind::Trash => Advice { safety: None, note: "Deleted files waiting in the Trash. Emptying cannot be undone".into() },
+            CacheKind::Xdg | CacheKind::Flatpak(_) => match KNOWN_CACHES.iter().find(|(name, ..)| name.eq_ignore_ascii_case(key)) {
+                Some((_, safety, note)) => advice(*safety, note),
+                None => Advice {
+                    safety: None,
+                    note: match &self.kind {
+                        CacheKind::Flatpak(id) => format!("Unknown Flatpak cache of {id}. Check what it holds first"),
+                        _ => "Unknown ~/.cache folder. Check what it holds first, and close its app".into(),
+                    },
+                },
+            },
         }
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Advice {
+    pub safety: Option<CacheSafety>,
+    pub note: String,
+}
+
+/// Common caches, by ~/.cache folder or Flatpak app id. Notes for one
+/// machine's own tools belong in its registry (`[[cache]]`).
+const KNOWN_CACHES: &[(&str, CacheSafety, &str)] = {
+    use CacheSafety::{Safe, Slow};
+    &[
+        // Browsers
+        ("mozilla", Safe, "Firefox's web cache. Logins and history are kept. Close Firefox first"),
+        ("org.mozilla.firefox", Safe, "Firefox's web cache. Logins and history are kept"),
+        ("chromium", Safe, "Chromium's web cache. Logins and history are kept. Close it first"),
+        ("google-chrome", Safe, "Chrome's web cache. Logins and history are kept. Close it first"),
+        ("BraveSoftware", Safe, "Brave's web cache. Logins and history are kept. Close it first"),
+        ("com.google.Chrome", Safe, "Chrome's web cache. Logins and history are kept"),
+        ("org.chromium.Chromium", Safe, "Chromium's web cache. Logins and history are kept"),
+        ("com.brave.Browser", Safe, "Brave's web cache. Logins and history are kept"),
+        ("torbrowser", Safe, "Tor Browser Launcher's downloaded installers. The installed browser is elsewhere"),
+        // Developer tools
+        ("uv", Safe, "uv's downloaded packages. Existing venvs keep working, new installs download again"),
+        ("pip", Safe, "pip's downloaded packages. Installs download again"),
+        ("pypoetry", Safe, "Poetry's downloaded packages. Installs download again"),
+        ("pre-commit", Safe, "pre-commit's hook environments. Rebuilt on the next commit"),
+        ("go-build", Safe, "Go build cache. The next build is slower"),
+        ("yarn", Safe, "Yarn's downloaded packages. Installs download again"),
+        ("pnpm", Safe, "pnpm's package metadata. Installs fetch it again"),
+        ("node-gyp", Safe, "Node headers for native modules. Fetched again when needed"),
+        ("typescript", Safe, "TypeScript's type downloads. Fetched again when needed"),
+        ("electron", Safe, "Electron downloads for builds. Fetched again when needed"),
+        ("JetBrains", Slow, "JetBrains IDE indexes. Projects re-index (minutes) on next open"),
+        ("sccache", Slow, "sccache compile cache. The next Rust/C builds start from scratch"),
+        ("ccache", Slow, "ccache compile cache. The next C/C++ builds start from scratch"),
+        ("ms-playwright", Slow, "Playwright's browsers. Tests fail until `playwright install` runs again"),
+        // AI models
+        ("huggingface", Slow, "Downloaded AI models. Re-downloaded (often GBs) when a tool next needs one; offline use breaks until then"),
+        ("torch", Slow, "PyTorch's downloaded model weights. Re-downloaded when next used"),
+        ("whisper", Slow, "Whisper speech models. Re-downloaded when next used"),
+        // GPU and games
+        ("mesa_shader_cache", Slow, "GPU shader cache. Games stutter briefly while it refills"),
+        ("mesa_shader_cache_db", Slow, "GPU shader cache. Games stutter briefly while it refills"),
+        ("radv_builtin_shaders", Safe, "Mesa's built-in shaders. Rebuilt in seconds"),
+        ("nvidia", Slow, "NVIDIA shader cache. Games stutter briefly while it refills"),
+        ("comgr", Safe, "AMD ROCm compiled GPU kernels. Recompiled on the next GPU compute run"),
+        ("rpcs3", Slow, "RPCS3's compiled PPU/SPU code, shaders and logs. Games recompile (minutes) on next boot. Saves are elsewhere"),
+        ("dolphin-emu", Slow, "Dolphin's shader cache. Games stutter while it refills. Saves are elsewhere"),
+        ("wine", Safe, "Wine's downloaded Mono and Gecko installers. Fetched again when needed"),
+        ("winetricks", Safe, "Winetricks downloads. Fetched again when needed"),
+        ("lutris", Slow, "Lutris's downloaded installers and runtimes. Re-downloaded when needed"),
+        ("com.valvesoftware.Steam", Slow, "Steam Flatpak cache, mostly shaders. Games stutter briefly after"),
+        // System
+        ("libdnf5", Safe, "dnf's package metadata. Refreshed on the next dnf run"),
+        ("dnf", Safe, "dnf's package metadata. Refreshed on the next dnf run"),
+        ("flatpak", Safe, "Flatpak's temporary downloads"),
+        ("restic", Slow, "restic's repository index. The next backup is slower while it rereads it"),
+        ("tracker3", Safe, "GNOME file search index. Rebuilt in the background"),
+        ("thumbnails", Safe, "File thumbnails. Redrawn as you browse"),
+        ("fontconfig", Safe, "Font list cache. Rebuilt in seconds"),
+    ]
+};
+
 /// Apps whose "cache" holds data the user cannot get back by just reopening
 /// the app. Spotify keeps offline downloads there, so clearing it deletes them.
-fn holds_user_data(rest: &str) -> bool {
-    rest.to_ascii_lowercase().contains("spotify")
+/// This holds whatever the registry says.
+fn holds_user_data(key: &str) -> bool {
+    key.to_ascii_lowercase().contains("spotify")
 }
 
 /// Classifies a `du` path, refusing anything outside the known cache roots.
 fn classify(home: &str, path: &str) -> Option<CacheKind> {
     let rest = path.strip_prefix(home)?.trim_end_matches('/');
-    if rest.split('/').any(|part| part == ".." || part == ".") || holds_user_data(rest) {
+    if rest.split('/').any(|part| part == ".." || part == ".") {
         return None;
     }
     let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
@@ -450,10 +541,11 @@ pub fn start_unit_script(host: &Host, unit: &str, started: &str) -> String {
     format!("{sudo}systemctl start --no-block {} && echo {}", quote(unit), quote(started))
 }
 
-/// Empties one cache found by `parse_caches`. Only known cache roots are accepted.
-pub fn clear_cache_script(home: &str, cache: &Cache) -> Option<String> {
+/// Empties one cache found by `parse_caches`. Only known cache roots are
+/// accepted, and never one marked keep.
+pub fn clear_cache_script(home: &str, cache: &Cache, notes: &[CacheNote]) -> Option<String> {
     let kind = classify(home, &cache.path)?;
-    if kind != cache.kind {
+    if kind != cache.kind || cache.advice(notes).safety == Some(CacheSafety::Keep) {
         return None;
     }
     let path = quote(&cache.path);
@@ -586,28 +678,46 @@ mod tests {
         ];
         let caches = parse_caches(home, &body);
         let labels: Vec<String> = caches.iter().map(Cache::label).collect();
-        // Spotify keeps offline downloads in its cache, so it is never offered.
-        assert_eq!(labels, ["mesa_shader_cache", "Firefox", "Trash"]);
-        assert_eq!(caches[1].kind, CacheKind::Flatpak("org.mozilla.firefox".into()));
+        assert_eq!(labels, ["Spotify", "mesa_shader_cache", "spotify", "Firefox", "Trash"]);
+        assert_eq!(caches[3].kind, CacheKind::Flatpak("org.mozilla.firefox".into()));
+        // Spotify keeps offline downloads in its cache: shown, but kept.
+        assert_eq!(caches[0].advice(&[]).safety, Some(CacheSafety::Keep));
+        assert_eq!(caches[2].advice(&[]).safety, Some(CacheSafety::Keep));
+        assert_eq!(caches[1].advice(&[]).safety, Some(CacheSafety::Slow));
+        assert_eq!(caches[3].advice(&[]).safety, Some(CacheSafety::Safe));
+    }
+
+    #[test]
+    fn registry_notes_override_built_in_ones_but_not_spotify() {
+        let cache = |name: &str| Cache { path: format!("/home/u/.cache/{name}"), bytes: 1, kind: CacheKind::Xdg };
+        let note = |name: &str, safety| CacheNote { name: name.into(), desc: format!("{name} note"), safety };
+        let notes = [note("Mystery", CacheSafety::Keep), note("pip", CacheSafety::Slow), note("spotify", CacheSafety::Safe)];
+        assert_eq!(cache("mystery").advice(&notes), Advice { safety: Some(CacheSafety::Keep), note: "Mystery note".into() });
+        assert_eq!(cache("pip").advice(&notes).safety, Some(CacheSafety::Slow));
+        assert_eq!(cache("other").advice(&notes).safety, None);
+        assert_eq!(cache("spotify").advice(&notes).safety, Some(CacheSafety::Keep));
+        assert!(clear_cache_script("/home/u", &cache("mystery"), &notes).is_none());
+        assert!(clear_cache_script("/home/u", &cache("spotify"), &notes).is_none());
+        assert!(clear_cache_script("/home/u", &cache("pip"), &notes).is_some());
     }
 
     #[test]
     fn clear_script_refuses_paths_outside_caches() {
         let home = "/home/u";
         let forged = Cache { path: "/home/u/Documents".into(), bytes: 1, kind: CacheKind::Xdg };
-        assert!(clear_cache_script(home, &forged).is_none());
+        assert!(clear_cache_script(home, &forged, &[]).is_none());
         let spotify = Cache {
             path: "/home/u/.var/app/com.spotify.Client/cache".into(),
             bytes: 1,
             kind: CacheKind::Flatpak("com.spotify.Client".into()),
         };
-        assert!(clear_cache_script(home, &spotify).is_none());
+        assert!(clear_cache_script(home, &spotify, &[]).is_none());
         let real = Cache {
             path: "/home/u/.var/app/org.mozilla.firefox/cache".into(),
             bytes: 1,
             kind: CacheKind::Flatpak("org.mozilla.firefox".into()),
         };
-        let script = clear_cache_script(home, &real).unwrap();
+        let script = clear_cache_script(home, &real, &[]).unwrap();
         assert!(script.contains("flatpak ps"));
         assert!(script.contains("-mindepth 1 -delete"));
     }
@@ -676,7 +786,7 @@ mod tests {
         std::fs::write(trash.join("directorysizes"), "1 2 folder\n").unwrap();
         let home_str = home.to_string_lossy().to_string();
         let cache = Cache { path: trash.to_string_lossy().to_string(), bytes: 1, kind: CacheKind::Trash };
-        let script = clear_cache_script(&home_str, &cache).unwrap();
+        let script = clear_cache_script(&home_str, &cache, &[]).unwrap();
         let run = || std::process::Command::new("bash").arg("-c").arg(&script).output().unwrap();
         let out = run();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));

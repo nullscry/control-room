@@ -1325,7 +1325,9 @@ fn main() -> eframe::Result {
                         println!("  clean: {c:?}");
                     }
                     for c in &s.caches {
-                        println!("  cache {} {}", c.label(), maintenance_page::human(c.bytes));
+                        let advice = c.advice(&registry.caches);
+                        let safety = advice.safety.map_or("unknown".to_string(), |s| format!("{s:?}").to_lowercase());
+                        println!("  cache {} {} [{safety}] {}", c.label(), maintenance_page::human(c.bytes), advice.note);
                     }
                 }
                 Err(error) => println!("{}: unreachable ({error})", host.name),

@@ -4,7 +4,7 @@ use crate::{AMBER, CYAN, GREEN, GREY, PINK, RED, Run, SKY, WHITE, age, color, do
 use control_room_core::exec;
 use control_room_core::maintenance::{self, Cache, CacheKind, CleanReport, Status};
 use control_room_core::probe::Level;
-use control_room_core::registry::{Action, Host, Registry, Risk};
+use control_room_core::registry::{Action, CacheSafety, Host, Registry, Risk};
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -362,28 +362,46 @@ impl MaintenancePage {
             ui.colored_label(GREEN, "No cache over 50 MB");
             return;
         }
+        let notes = &self.registry.caches;
         egui::Grid::new("caches").striped(true).num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
             for cache in &status.caches {
+                let advice = cache.advice(notes);
                 ui.label(RichText::new(cache.label()).strong().color(WHITE)).on_hover_text(&cache.path);
                 ui.label(RichText::new(human(cache.bytes)).strong().color(heat(cache.bytes as f64, 200e6, 5e9)));
-                ui.label(RichText::new(cache.note()).color(GREY));
-                let trash = cache.kind == CacheKind::Trash;
-                let text = if trash { RichText::new("Empty Trash").color(RED) } else { RichText::new("Clear").color(AMBER) };
-                if ui.small_button(text).clicked()
-                    && let Some(request) = self.clear_request(index, cache)
-                {
-                    out.push(request);
+                let (tag, tint) = match advice.safety {
+                    Some(CacheSafety::Safe) => ("safe", GREEN),
+                    Some(CacheSafety::Slow) => ("slow to rebuild", AMBER),
+                    Some(CacheSafety::Keep) => ("keep", RED),
+                    None if cache.kind == CacheKind::Trash => ("your files", PINK),
+                    None => ("unknown", GREY),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(tag).strong().color(tint));
+                    ui.label(RichText::new(&advice.note).color(if advice.safety.is_some() { WHITE } else { GREY }));
+                });
+                if advice.safety == Some(CacheSafety::Keep) {
+                    ui.label(RichText::new("kept").color(GREY));
+                } else {
+                    let trash = cache.kind == CacheKind::Trash;
+                    let text = if trash { RichText::new("Empty Trash").color(RED) } else { RichText::new("Clear").color(AMBER) };
+                    if ui.small_button(text).clicked()
+                        && let Some(request) = self.clear_request(index, cache)
+                    {
+                        out.push(request);
+                    }
                 }
                 ui.end_row();
             }
         });
+        ui.colored_label(GREY, "Notes for this machine's own caches go in the registry as [[cache]] entries.");
     }
 
     fn clear_request(&self, index: usize, cache: &Cache) -> Option<Request> {
-        let script = maintenance::clear_cache_script(&self.home, cache)?;
+        let notes = &self.registry.caches;
+        let script = maintenance::clear_cache_script(&self.home, cache, notes)?;
         let trash = cache.kind == CacheKind::Trash;
         let title = if trash { "Empty Trash".to_string() } else { format!("Clear {} cache", cache.label()) };
-        let detail = format!("Deletes {} in {}. {}", human(cache.bytes), cache.path, cache.note());
+        let detail = format!("Deletes {} in {}. {}", human(cache.bytes), cache.path, cache.advice(notes).note);
         Some(Request::Run {
             risk: if trash { Risk::Danger } else { Risk::Confirm },
             title: title.clone(),

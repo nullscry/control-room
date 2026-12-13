@@ -14,6 +14,10 @@ pub struct Registry {
     pub actions: Vec<Action>,
     #[serde(default, rename = "check")]
     pub checks: Vec<Check>,
+    /// Notes on this machine's caches for the Maintenance page. They override
+    /// the built-in ones.
+    #[serde(default, rename = "cache")]
+    pub caches: Vec<CacheNote>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -104,6 +108,27 @@ pub struct Check {
     pub run: String,
     /// Name of the action offered beside this check when it is not OK.
     pub fix: Option<String>,
+}
+
+/// How safe a cache is to clear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheSafety {
+    /// Rebuilt cheaply by its app.
+    Safe,
+    /// Safe, but costs a re-download, a recompile or a slow first run.
+    Slow,
+    /// Holds data that would be lost (offline downloads, saves). Never offered.
+    Keep,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheNote {
+    /// A folder name in ~/.cache, or a Flatpak app id. Case is ignored.
+    pub name: String,
+    pub desc: String,
+    pub safety: CacheSafety,
 }
 
 impl Service {

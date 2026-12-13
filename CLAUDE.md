@@ -48,9 +48,12 @@ cargo build --release
   which writes `/var/lib/control-room/health` every 6 hours. The normal probe
   reads that file, so disk problems also reach the Overview.
 - Caches are cleared one at a time, local machine only: `~/.cache/*`,
-  `~/.var/app/*/cache`, Steam shader cache and the Trash. Spotify is never
-  offered, because its cache folder holds the offline downloads. Cleanup never
-  removes rpm-ostree deployments.
+  `~/.var/app/*/cache`, Steam shader cache and the Trash. Each row says what
+  clearing costs (safe / slow to rebuild / keep): common caches are built in
+  (`KNOWN_CACHES`), and a machine's own ones go in the registry as `[[cache]]`.
+  Spotify is shown but never offered, whatever the registry says, because its
+  cache folder holds the offline downloads. Cleanup never removes rpm-ostree
+  deployments.
 - The Hardware page collects no serial numbers or MAC addresses.
 - Ollama logs are never fetched. Any service can set `logs = false`.
 - Custom device names stay out of the repo, in

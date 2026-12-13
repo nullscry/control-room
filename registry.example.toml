@@ -194,3 +194,22 @@ run = '''
 curl -fsS -m 10 -X POST http://192.168.1.1/reboot || { echo "modem did not answer"; exit 1; }
 echo "Modem is restarting"
 '''
+
+# ---------- Caches ----------
+# The Maintenance page lists big caches on this machine with a note on what
+# clearing them costs. Common ones (browsers, pip, uv, shader caches, …) are
+# built in. Describe your own tools' caches here; these win over the built-in
+# notes. `name` is the folder in ~/.cache or a Flatpak app id.
+# safety = "safe" (rebuilt cheaply), "slow" (re-download or recompile) or
+#          "keep" (holds real data: shown, never offered for clearing).
+# Spotify's cache holds its offline downloads and is always kept.
+
+[[cache]]
+name = "my-launcher"
+desc = "Launcher's saved web pages. Fetched again on next start"
+safety = "safe"
+
+[[cache]]
+name = "com.example.Music"
+desc = "Offline downloads live here, not just cache"
+safety = "keep"
