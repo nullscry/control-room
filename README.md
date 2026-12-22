@@ -71,6 +71,23 @@ install -m755 target/release/control-room ~/.local/bin/
 Optional tools light up more of the app: `smartctl`, `jq` and `btrfs` for disk health,
 `syncthing` for its page, `fwupdmgr` for firmware updates, and `hwdata` for device makers.
 
+### Optional scripts
+
+[`contrib/`](contrib) has three standalone scripts the example registry uses. They are
+written for Fedora, work without the app, and can be swapped for your own:
+
+- `update-all` updates dnf packages, Flatpaks, uv tools, AppImages and firmware.
+- `clean-all` frees disk space (also on rpm-ostree systems). The Maintenance page's
+  Cleanup section uses its `--report` output, and is the only part of the app that
+  needs one of these scripts.
+- `needs-restart` says whether updates since boot need a restart or a log out.
+
+Link them from the clone, so `git pull` updates them:
+
+```bash
+ln -s "$PWD"/contrib/{update-all,clean-all,needs-restart} ~/.local/bin/
+```
+
 ## Configure
 
 Describe your machines in `~/.config/control-room/registry.toml`. Start from

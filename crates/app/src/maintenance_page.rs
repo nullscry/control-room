@@ -316,7 +316,10 @@ impl MaintenancePage {
     fn cleanup_section(&self, ui: &mut egui::Ui, index: usize, host: &Host, status: &Status, out: &mut Vec<Request>) {
         section(ui, "Cleanup");
         if status.clean_missing {
-            ui.colored_label(AMBER, "clean-all is not in ~/.local/bin. Stow the dotfiles bin package.");
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(CYAN, "Optional: put the clean-all script in ~/.local/bin to see what can be freed.");
+                ui.hyperlink_to("Get clean-all", "https://github.com/nullscry/control-room/tree/main/contrib");
+            });
             return;
         }
         let Some(report) = &status.clean else {

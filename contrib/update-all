@@ -1,0 +1,84 @@
+#!/bin/bash
+# desc: Run system-wide updates (dnf, flatpak, uv tools, AppImages, firmware)
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    cat <<'EOF'
+Usage: update-all
+
+Updates DNF system packages, Flatpak apps, uv tools, AppImages
+in ~/Applications, and firmware via fwupd. Reports status per
+source; exits non-zero if any step failed. Tools that are not
+installed are skipped. At the end it says
+whether a restart or log out is needed (see needs-restart).
+
+Firmware: BIOS/UEFI updates are staged for next reboot. SSD and
+peripheral updates apply immediately. Keep AC plugged in if the
+script reports a System Firmware update was queued.
+EOF
+    exit 0
+fi
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+exit_code=0
+step() {
+    local label="$1"; shift
+    echo "Updating $label..."
+    if "$@"; then
+        echo "✓ $label"
+    else
+        echo "⚠️  $label failed"
+        exit_code=1
+    fi
+}
+
+has dnf && step "system packages" sudo dnf update -y
+has flatpak && step "Flatpak apps" flatpak update -y
+has uv && step "uv tools" uv tool upgrade --all
+
+# Apps without an embedded update source need one set once, e.g.:
+#   gearlever --set-update-source <file> --manager GithubUpdater \
+#     repo=owner/repo repo_filename='glob*.AppImage' allow_prereleases=false
+# Running apps are skipped (not force-updated).
+has flatpak && flatpak info it.mijorus.gearlever >/dev/null 2>&1 &&
+    step "AppImages (GearLever)" flatpak run it.mijorus.gearlever --update --all --yes
+
+# GitHub releases that ship the AppImage inside a zip (GearLever can't unpack).
+# Tracks the installed release tag in ~/.local/state/update-all/<name>.tag.
+zipped_appimage() {
+    local repo="$1" pattern="$2" dest="$3"
+    local name state tag url tmp img
+    name=$(basename "$dest" .appimage)
+    state="$HOME/.local/state/update-all/$name.tag"
+    read -r tag url < <(curl -fsS "https://api.github.com/repos/$repo/releases/latest" |
+        python3 -I -c 'import json,sys,fnmatch
+r=json.load(sys.stdin)
+a=[x for x in r["assets"] if fnmatch.fnmatch(x["name"], sys.argv[1])]
+print(r["tag_name"], a[0]["browser_download_url"] if a else "")' "$pattern") || return 1
+    [ -n "$url" ] || { echo "no asset matching $pattern in $repo $tag"; return 1; }
+    if [ "$(cat "$state" 2>/dev/null)" = "$tag" ]; then echo "$name $tag up to date"; return 0; fi
+    if pgrep -fx "$dest.*" >/dev/null; then echo "$name is running, skipped"; return 0; fi
+    tmp=$(mktemp -d) || return 1
+    curl -fsSL -o "$tmp/a.zip" "$url" && unzip -q -d "$tmp/x" "$tmp/a.zip" &&
+        img=$(find "$tmp/x" -iname '*.appimage' -type f | head -1) && [ -n "$img" ] &&
+        install -m755 "$img" "$dest" &&
+        mkdir -p "$(dirname "$state")" && echo "$tag" > "$state" &&
+        echo "$name updated to $tag"
+    local rc=$?; rm -rf "$tmp"; return $rc
+}
+melonds="$HOME/Applications/melonds.appimage"
+[ -e "$melonds" ] && step "melonDS" zipped_appimage melonDS-emu/melonDS 'melonDS-*-appimage-x86_64.zip' "$melonds"
+
+if has fwupdmgr; then
+    step "firmware metadata" fwupdmgr refresh --force
+    step "firmware updates" fwupdmgr update -y --no-reboot-check
+fi
+
+if [ $exit_code -eq 0 ]; then
+    echo "✅ All updates completed successfully!"
+else
+    echo "⚠️  Updates completed with some errors"
+fi
+
+# Kernel, firmware, core libraries, Mesa, Plasma: say if a restart or log out is due.
+"$(dirname "$(readlink -f "$0")")/needs-restart" || true
+exit $exit_code

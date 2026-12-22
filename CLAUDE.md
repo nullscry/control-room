@@ -15,6 +15,9 @@ Machine-specific notes, if any, are in `CLAUDE.local.md` (not committed).
 - `system/`: the root health helper and its timers, embedded in the binary and
   installed per host from the Maintenance page (`/usr/local/libexec`,
   `/etc/systemd/system`). Bump `VERSION` there and `HELPER_VERSION` together.
+- `contrib/`: optional standalone scripts (`update-all`, `clean-all`,
+  `needs-restart`), linked from `~/.local/bin`, not embedded. The Maintenance page
+  parses `clean-all --report`, so change its keys and `parse_clean` together.
 - `registry.example.toml`: sample hosts, services, actions and checks. The real
   one is `~/.config/control-room/registry.toml`; the example is embedded as the
   fallback and used by the tests. A check exits 0 ok, 1 warn, anything else

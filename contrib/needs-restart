@@ -1,0 +1,118 @@
+#!/bin/bash
+# desc: Say whether updates since boot need a restart or a log out
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    cat <<'EOF'
+Usage: needs-restart [--short]
+
+Looks at packages installed since this boot (and since this desktop
+session started) and staged firmware, and says what they need:
+
+  restart   kernel, firmware (GPU, Wi-Fi, CPU microcode), kernel
+            modules, glibc, systemd, dbus, TLS libraries, staged
+            BIOS/device firmware from fwupd
+  log out   Mesa graphics drivers, KDE Plasma / KWin / Qt, PipeWire
+
+Ordinary apps only need to be reopened, so they are not listed.
+--short prints one line (used by the control-room check).
+Exits 0 when nothing is needed, 1 when a log out or restart is.
+EOF
+    exit 0
+fi
+
+boot=$(awk '/^btime/ {print $2}' /proc/stat)
+session=$boot
+for p in plasmashell kwin_wayland; do
+    pid=$(pgrep -o -u "$(id -u)" -x "$p") || continue
+    age=$(ps -o etimes= -p "$pid" | tr -d ' ')
+    [ -n "$age" ] && session=$(($(date +%s) - age))
+    break
+done
+
+restart=()
+logout=()
+add_restart() { restart+=("$1"); }
+add_logout() { logout+=("$1"); }
+
+# Name and install time of every package installed or updated since boot.
+declare -A since_boot since_session
+while read -r t name; do
+    since_boot[$name]=1
+    [ "$t" -gt "$session" ] && since_session[$name]=1
+done < <(rpm -qa --qf '%{INSTALLTIME} %{NAME}\n' | awk -v b="$boot" '$1 > b')
+
+running=$(uname -r)
+newest=$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | sort -V | tail -1)
+if [ -n "$newest" ] && [ "$newest" != "$running" ]; then
+    add_restart "kernel ${running%%-*} → ${newest%%-*}"
+fi
+
+firmware=() libs=() modules=() graphics=() desktop=() audio=()
+for name in "${!since_boot[@]}"; do
+    case "$name" in
+        linux-firmware|*-firmware|microcode_ctl) firmware+=("$name") ;;
+        glibc|systemd|systemd-libs|systemd-udev|dbus|dbus-broker|dbus-daemon|dbus-libs|openssl-libs|gnutls|zlib-ng-compat)
+            libs+=("$name") ;;
+        akmod-*|kmod-*|*nvidia-driver*|xorg-x11-drv-nvidia*) modules+=("$name") ;;
+    esac
+done
+for name in "${!since_session[@]}"; do
+    case "$name" in
+        mesa-*|vulkan-loader) graphics+=("$name") ;;
+        kwin|kwin-*|plasma-workspace|plasma-desktop|qt6-qtbase|qt6-qtbase-gui|qt6-qtdeclarative|libplasma)
+            desktop+=("$name") ;;
+        pipewire|pipewire-libs|wireplumber|wireplumber-libs) audio+=("$name") ;;
+    esac
+done
+join() { local IFS=,; sort -u <<<"$(printf '%s\n' "$@")" | paste -sd, | sed 's/,/, /g'; }
+[ ${#firmware[@]} -gt 0 ] && add_restart "firmware ($(join "${firmware[@]}"))"
+[ ${#modules[@]} -gt 0 ] && add_restart "kernel modules ($(join "${modules[@]}"))"
+[ ${#libs[@]} -gt 0 ] && add_restart "core libraries ($(join "${libs[@]}"))"
+
+# Firmware fwupd staged for the next boot (UEFI capsules): state pending or needs-reboot.
+if command -v fwupdmgr >/dev/null; then
+    staged=$(fwupdmgr get-history --json 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit()
+for d in data.get("Devices", []):
+    if d.get("UpdateState") in (1, 4, "pending", "needs-reboot"):
+        print(d.get("Name", "device"))' | sort -u | paste -sd, | sed 's/,/, /g')
+    [ -n "$staged" ] && add_restart "staged firmware ($staged)"
+fi
+
+[ ${#graphics[@]} -gt 0 ] && add_logout "Mesa graphics driver"
+[ ${#desktop[@]} -gt 0 ] && add_logout "KDE Plasma / Qt"
+[ ${#audio[@]} -gt 0 ] && add_logout "PipeWire audio"
+
+if [ ${#restart[@]} -eq 0 ] && [ ${#logout[@]} -eq 0 ]; then
+    [ "${1:-}" == "--short" ] && echo "nothing pending" || echo "✓ No restart needed"
+    exit 0
+fi
+
+if [ "${1:-}" == "--short" ]; then
+    list() { local out; out=$(printf '%s; ' "$@"); echo "${out%; }"; }
+    if [ ${#restart[@]} -gt 0 ]; then
+        echo "restart for $(list "${restart[@]}")"
+    else
+        echo "log out for $(list "${logout[@]}")"
+    fi
+    exit 1
+fi
+
+yellow=$'\e[1;33m' red=$'\e[1;31m' cyan=$'\e[36m' dim=$'\e[2m' off=$'\e[0m'
+echo
+if [ ${#restart[@]} -gt 0 ]; then
+    echo "${red}⟳ Restart recommended${off}"
+    for r in "${restart[@]}"; do echo "   ${cyan}•${off} $r"; done
+    echo "   ${dim}These load only at boot, so the system keeps running the old ones until you restart.${off}"
+    if [ ${#logout[@]} -gt 0 ]; then
+        echo "   ${dim}A restart also covers: $(printf '%s, ' "${logout[@]}" | sed 's/, $//').${off}"
+    fi
+else
+    echo "${yellow}↪ Log out and back in recommended${off}"
+    for r in "${logout[@]}"; do echo "   ${cyan}•${off} $r"; done
+    echo "   ${dim}The desktop and running games keep the old version loaded until the session restarts.${off}"
+fi
+exit 1

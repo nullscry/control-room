@@ -1,0 +1,122 @@
+#!/bin/bash
+# desc: Free disk space (unused Flatpaks, journal, package cache, old kernels, coredumps, dangling images)
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    cat <<'EOF'
+Usage: clean-all [--report]
+
+Removes things that are safe to throw away and come back on their own:
+  - Flatpak runtimes no app uses any more (user and system)
+  - systemd journal beyond 1 GB (oldest entries first)
+  - downloaded package files (dnf) or cached repo metadata (rpm-ostree)
+  - kernels beyond dnf's installonly_limit (never the running one)
+  - coredumps older than a day
+  - dangling Podman images (old layers left by updates)
+
+Never touches deployments, app caches, the Trash or anything in $HOME.
+Steps that don't apply to this machine are skipped, so the same script
+runs on Fedora and on Bazzite (control-room pipes it over ssh).
+
+--report prints what each step would free as key=value lines, changes
+nothing and never asks for a password (uses sudo -n when it can).
+EOF
+    exit 0
+fi
+
+JOURNAL_CAP=1G
+JOURNAL_CAP_BYTES=$((1024 * 1024 * 1024))
+
+# Root reads in report mode must never prompt.
+quiet_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
+bytes() {
+    local run=()
+    quiet_root true 2>/dev/null && run=(quiet_root)
+    "${run[@]}" du -sb "$@" 2>/dev/null | awk '{s+=$1} END{print s+0}'
+}
+has() { command -v "$1" >/dev/null 2>&1; }
+
+if [[ "${1:-}" == "--report" ]]; then
+    echo "journal_bytes=$(bytes /var/log/journal)"
+    echo "journal_cap_bytes=$JOURNAL_CAP_BYTES"
+    if has rpm-ostree; then
+        echo "pkg_kind=rpm-ostree"
+        echo "pkg_cache_bytes=$(bytes /var/cache/rpm-ostree)"
+        echo "deployments=$(rpm-ostree status --json 2>/dev/null | jq '.deployments | length' 2>/dev/null)"
+    elif has dnf; then
+        echo "pkg_kind=dnf"
+        echo "pkg_cache_bytes=$(bytes /var/cache/libdnf5 /var/cache/dnf)"
+        echo "kernels=$(rpm -q kernel-core 2>/dev/null | grep -vc 'not installed')"
+        limit=$(sed -n 's/^installonly_limit[[:space:]]*=[[:space:]]*//p' /etc/dnf/dnf.conf 2>/dev/null)
+        echo "kernel_limit=${limit:-3}"
+    fi
+    dumps=/var/lib/systemd/coredump
+    echo "coredump_bytes=$(find "$dumps" -type f -mtime +0 -printf '%s\n' 2>/dev/null | awk '{s+=$1} END{print s+0}')"
+    echo "coredump_count=$(find "$dumps" -type f -mtime +0 2>/dev/null | wc -l)"
+    if has podman; then
+        n=$(podman images -q -f dangling=true 2>/dev/null | wc -l)
+        r=$(quiet_root podman images -q -f dangling=true 2>/dev/null | wc -l)
+        echo "dangling_images=$((n + r))"
+    fi
+    exit 0
+fi
+
+exit_code=0
+step() {
+    local label="$1"; shift
+    echo "Cleaning $label..."
+    if "$@"; then
+        echo "✓ $label"
+    else
+        echo "⚠️  $label failed"
+        exit_code=1
+    fi
+}
+
+free_kb() { df -Pk / | awk 'NR==2{print $4}'; }
+before=$(free_kb)
+
+# One password prompt up front instead of one per step. Skipped when sudo
+# already works without one: `sudo -v` still asks if any sudoers rule for the
+# user needs a password, even next to a NOPASSWD rule, and over
+# ssh there is no terminal to ask on.
+sudo -n true 2>/dev/null || sudo -v || { echo "sudo is needed for most steps"; exit 1; }
+
+if has flatpak; then
+    step "unused Flatpaks (user)" flatpak uninstall --user --unused -y --noninteractive
+    step "unused Flatpaks (system)" sudo flatpak uninstall --system --unused -y --noninteractive
+fi
+
+step "journal (keep $JOURNAL_CAP)" sudo journalctl --vacuum-size="$JOURNAL_CAP" -q
+
+if has rpm-ostree; then
+    # Base temp files and cached metadata only. Rollback and pending
+    # deployments stay: they are the way back from a bad update.
+    step "rpm-ostree cache" sudo rpm-ostree cleanup --base --repomd
+elif has dnf; then
+    step "package cache" sudo dnf clean packages -q
+    limit=$(sed -n 's/^installonly_limit[[:space:]]*=[[:space:]]*//p' /etc/dnf/dnf.conf 2>/dev/null)
+    kernels=$(rpm -q kernel-core 2>/dev/null | grep -vc 'not installed')
+    if [ "${kernels:-0}" -gt "${limit:-3}" ]; then
+        step "old kernels" sudo dnf remove -y --oldinstallonly
+    else
+        echo "✓ old kernels: $kernels installed, limit ${limit:-3}, nothing to remove"
+    fi
+fi
+
+step "coredumps older than a day" sudo find /var/lib/systemd/coredump -type f -mtime +0 -delete
+
+if has podman; then
+    prune() { "$@" podman image prune -f >/dev/null; }
+    step "dangling images (user)" prune
+    step "dangling images (root)" prune sudo
+fi
+
+after=$(free_kb)
+freed=$(( (after - before) / 1024 ))
+[ "$freed" -lt 0 ] && freed=0
+echo
+if [ $exit_code -eq 0 ]; then
+    echo "✅ Cleanup finished, about ${freed} MB freed on /"
+else
+    echo "⚠️  Cleanup finished with some errors, about ${freed} MB freed on /"
+fi
+exit $exit_code

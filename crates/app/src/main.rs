@@ -1557,6 +1557,19 @@ mod tests {
         assert!(matches!(requests.borrow().last(), Some(Request::Run { risk: Risk::Confirm, .. })));
     }
 
+    #[test]
+    fn maintenance_page_says_where_to_get_clean_all() {
+        use control_room_core::maintenance::Status;
+        use egui_kittest::kittest::Queryable;
+        let registry = Registry::parse("[[host]]\nid='pc'\nname='PC'\n").unwrap();
+        let status = Status { clean_missing: true, ..Default::default() };
+        let mut page = MaintenancePage::with_status(Arc::new(registry), "/home/u", vec![("pc", status)]);
+        let harness = egui_kittest::Harness::new_ui(|ui| {
+            page.ui(ui);
+        });
+        harness.get_by_label("Get clean-all");
+    }
+
     /// The README screenshots: the whole window with sample data, no probes and
     /// nothing read from this machine. Needs a GPU, so it only runs on request:
     /// `cargo test -p control-room screenshots -- --ignored`
@@ -1575,7 +1588,7 @@ mod tests {
         let desktop = format!(
             "@@metrics\nload=2.10\ncores=16\nuptime_s=187000\nmem_total_kb=32000000\nmem_avail_kb=19500000\ntemp_mc=58000\nvram_total={}\nvram_used={}\n\
              @@failed\n@@discover\n@@disks\n/dev/nvme0n1p3 {} {} 0 52% /\n/dev/nvme0n1p3 {} {} 0 52% /home\n\
-             @@units_system\n{}@@units_user\n{}{}@@check 0\n9 days ago\n@@rc 1\n",
+             @@units_system\n{}@@units_user\n{}{}@@check 0\n9 days ago\n@@rc 1\n@@check 1\nnothing pending\n@@rc 0\n",
             16 * gib,
             5 * gib,
             1800 * gib,

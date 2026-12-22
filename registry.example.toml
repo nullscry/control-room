@@ -91,6 +91,35 @@ echo "$days days ago"
 [ "$days" -le 7 ] || exit 1
 '''
 
+# The next three use the optional scripts from contrib/ (see the README).
+[[action]]
+host = "desktop"
+name = "Update everything"
+desc = "update-all: packages, Flatpaks, uv tools, AppImages and firmware"
+risk = "confirm"
+terminal = true
+long_output = true
+run = '"$HOME/.local/bin/update-all"'
+
+# The Maintenance page's Clean up button runs the action with this name.
+[[action]]
+host = "desktop"
+name = "Clean up"
+desc = "clean-all: unused Flatpaks, old journal, package cache, old kernels, coredumps"
+risk = "confirm"
+terminal = true
+long_output = true
+run = '"$HOME/.local/bin/clean-all"'
+
+[[check]]
+host = "desktop"
+name = "Restart pending"
+run = '''
+s="$HOME/.local/bin/needs-restart"
+[ -x "$s" ] || { echo "needs-restart not installed (see contrib/)"; exit 1; }
+"$s" --short
+'''
+
 # ---------- Laptop ----------
 
 [[service]]
@@ -125,6 +154,35 @@ stamp=/run/media/$USER/backup/home/.last-backup
 days=$(( ($(date +%s) - $(stat -c %Y "$stamp")) / 86400 ))
 echo "$days days ago"
 [ "$days" -le 7 ] || exit 1
+'''
+
+# The next three use the optional scripts from contrib/ (see the README).
+[[action]]
+host = "laptop"
+name = "Update everything"
+desc = "update-all: packages, Flatpaks, uv tools, AppImages and firmware"
+risk = "confirm"
+terminal = true
+long_output = true
+run = '"$HOME/.local/bin/update-all"'
+
+# The Maintenance page's Clean up button runs the action with this name.
+[[action]]
+host = "laptop"
+name = "Clean up"
+desc = "clean-all: unused Flatpaks, old journal, package cache, old kernels, coredumps"
+risk = "confirm"
+terminal = true
+long_output = true
+run = '"$HOME/.local/bin/clean-all"'
+
+[[check]]
+host = "laptop"
+name = "Restart pending"
+run = '''
+s="$HOME/.local/bin/needs-restart"
+[ -x "$s" ] || { echo "needs-restart not installed (see contrib/)"; exit 1; }
+"$s" --short
 '''
 
 # ---------- Home server (over SSH) ----------
