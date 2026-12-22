@@ -211,8 +211,7 @@ fn logo(ui: &mut egui::Ui, slot: &mut Option<egui::TextureHandle>, width: f32) {
         let pixels = (0..w * h).map(|i| average(i % w, i / w)).collect();
         ui.ctx().load_texture("logo", egui::ColorImage::new([w, h], pixels), egui::TextureOptions::LINEAR)
     });
-    let size = texture.size_vec2();
-    ui.add(egui::Image::new(&*texture).fit_to_exact_size(egui::vec2(width, width * size.y / size.x)).alt_text("Control Room logo"));
+    ui.add(egui::Image::new(&*texture).max_width(width).alt_text("Control Room logo"));
 }
 
 impl ControlRoom {
