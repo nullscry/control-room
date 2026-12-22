@@ -1,22 +1,41 @@
-<img src="art/logo.svg" alt="control-room logo: a spanner working on a glowing hat on an anvil, with cogs around it" width="220">
+<p align="center">
+  <img src="art/logo.svg" alt="control-room logo: a spanner working on a glowing hat on an anvil, with cogs around it" width="300">
+</p>
 
-# control-room
+<h1 align="center"><img src="art/name.svg" alt="control-room" width="640"></h1>
 
-[![CI](https://github.com/nullscry/control-room/actions/workflows/ci.yml/badge.svg)](https://github.com/nullscry/control-room/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/nullscry/control-room)](https://github.com/nullscry/control-room/releases/latest)
-[![COPR build](https://copr.fedorainfracloud.org/coprs/nullscry/haberdasher/package/control-room/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/nullscry/haberdasher/package/control-room/)
+<p align="center">
+  <b>One window for the few Linux machines you actually own.</b><br>
+  <i>See what is running, what is broken and what needs attention, and fix it with a click.</i>
+</p>
+
+<p align="center">
+  <a href="https://github.com/nullscry/control-room/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nullscry/control-room/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI&amp;logo=github" alt="CI"></a>
+  <a href="https://github.com/nullscry/control-room/releases/latest"><img src="https://img.shields.io/github/v/release/nullscry/control-room?style=for-the-badge&amp;color=FF9A2E" alt="Latest release"></a>
+  <a href="https://copr.fedorainfracloud.org/coprs/nullscry/haberdasher/package/control-room/"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fcopr.fedorainfracloud.org%2Fapi_3%2Fpackage%3Fownername%3Dnullscry%26projectname%3Dhaberdasher%26packagename%3Dcontrol-room%26with_latest_succeeded_build%3Dtrue&amp;query=%24.builds.latest_succeeded.source_package.version&amp;label=COPR&amp;logo=fedora&amp;logoColor=white&amp;color=51A2DA&amp;style=for-the-badge" alt="Version in COPR"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/License-MIT_or_Apache_2.0-2FC98F?style=for-the-badge" alt="License: MIT or Apache 2.0"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#configure">Configure</a> ·
+  <a href="#command-line">Command line</a> ·
+  <a href="#development">Development</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/overview.png" alt="Overview page" width="900">
+</p>
 
 > Built with [Claude Code](https://claude.com/claude-code): I designed it and directed the work; Claude wrote most of the code.
 
-A native control panel for the few Linux machines you actually own: your desktop,
-your laptop and the little home server in the corner. One window shows what is
-running, what is broken and what needs attention, and lets you fix it with a click.
+A native control panel for your desktop, your laptop and the little home server in
+the corner.
 
 It is written in Rust with [egui](https://github.com/emilk/egui), starts in a blink,
 and needs no agent, daemon or web stack on the machines it watches. Everything comes
 from one bash probe per host, run locally or over plain `ssh`.
-
-![Overview](docs/screenshots/overview.png)
 
 ## What it does
 
