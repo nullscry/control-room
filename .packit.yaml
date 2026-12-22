@@ -10,5 +10,7 @@ jobs:
     trigger: release
     owner: nullscry
     project: haberdasher
+    # Off by default in Packit; cargo downloads the crates during the build.
+    enable_net: true
     targets:
       - fedora-stable-x86_64

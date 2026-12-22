@@ -7,7 +7,7 @@ repository.workspace = true
 description = "Native control panel for the services, checks and maintenance of a few Linux machines"
 
 [dependencies]
-control-room-core = { version = "0.1.0", path = "../core" }
+control-room-core = { version = "0.1.1", path = "../core" }
 eframe = { version = "0.37.0", default-features = false, features = ["clipboard", "glow", "links", "wayland", "x11", "default_fonts"] }
 shlex = "2.0.1"
 
