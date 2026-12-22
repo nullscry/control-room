@@ -10,7 +10,7 @@ Machine-specific notes, if any, are in `CLAUDE.local.md` (not committed).
 - `crates/core`: no GUI. `probe` (one-round-trip bash probe, `@@section`
   parsing, findings), `registry`, `exec` (jobs, logs, terminals), `network`,
   `syncthing`, `settings`, `scripts`, `maintenance`, `hardware`.
-- `crates/app`: egui 0.37 UI (`main.rs`, `network_page.rs`, `syncthing_page.rs`,
+- `crates/app`: egui 0.38 UI (`main.rs`, `network_page.rs`, `syncthing_page.rs`,
   `maintenance_page.rs`, `hardware_page.rs`). UI tests use `egui_kittest`.
 - `system/`: the root health helper and its timers, embedded in the binary and
   installed per host from the Maintenance page (`/usr/local/libexec`,
