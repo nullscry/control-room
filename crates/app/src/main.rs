@@ -1114,15 +1114,21 @@ fn metrics_row(ui: &mut egui::Ui, snapshot: &Snapshot) {
             ui.separator();
             metric(ui, "CPU", format!("{t:.0}°C"), String::new(), heat(t as f64, 55.0, 90.0));
         }
-        if let (Some(used), Some(total)) = (m.vram_used, m.vram_total) {
+        for gpu in &m.gpus {
             ui.separator();
-            metric(
-                ui,
-                "VRAM",
-                format!("{:.1}", used as f64 / GIB),
-                format!("/ {:.0} GiB", total as f64 / GIB),
-                heat(used as f64 / total.max(1) as f64, 0.6, 0.95),
-            );
+            let name = if m.gpus.len() == 1 { "VRAM".to_string() } else { format!("{} VRAM", gpu.short_name()) };
+            let row = ui.scope(|ui| match gpu.vram {
+                Some((used, total)) => {
+                    let (used, total) = (used as f64 / GIB, total as f64 / GIB);
+                    // A built-in GPU's small reserved part is usually full; it borrows RAM for the rest.
+                    let tint = if total <= 1.0 { WHITE } else { heat(used / total, 0.6, 0.95) };
+                    let digits = if total < 10.0 && total.fract() > 0.05 { 1 } else { 0 };
+                    metric(ui, &name, format!("{used:.1}"), format!("/ {total:.digits$} GiB"), tint);
+                }
+                None => metric(ui, &name, "asleep".into(), String::new(), GREY),
+            });
+            let hint = if gpu.vram.is_some() { "" } else { "\nPowered down to save energy. Reading its memory would wake it." };
+            row.response.on_hover_text(format!("{}{hint}", gpu.name));
         }
         if let Some(update) = &snapshot.pending {
             ui.separator();
@@ -1619,11 +1625,12 @@ mod tests {
         };
         let gib = 1u64 << 30;
         let desktop = format!(
-            "@@metrics\nload=2.10\ncores=16\nuptime_s=187000\nmem_total_kb=32000000\nmem_avail_kb=19500000\ntemp_mc=58000\nvram_total={}\nvram_used={}\n\
+            "@@metrics\nload=2.10\ncores=16\nuptime_s=187000\nmem_total_kb=32000000\nmem_avail_kb=19500000\ntemp_mc=58000\n\
+             @@gpus\n0000:03:00.0|awake|{}|{}|Example [Radeon RX 9070]\n\
              @@failed\n@@discover\n@@disks\n/dev/nvme0n1p3 {} {} 0 52% /\n/dev/nvme0n1p3 {} {} 0 52% /home\n\
              @@units_system\n{}@@units_user\n{}{}@@check 0\n9 days ago\n@@rc 1\n@@check 1\nnothing pending\n@@rc 0\n",
-            16 * gib,
             5 * gib,
+            16 * gib,
             1800 * gib,
             940 * gib,
             1800 * gib,

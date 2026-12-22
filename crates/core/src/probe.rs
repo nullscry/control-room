@@ -40,8 +40,29 @@ pub struct Metrics {
     pub mem_total_kb: u64,
     pub mem_avail_kb: u64,
     pub temp_c: Option<f32>,
-    pub vram_used: Option<u64>,
-    pub vram_total: Option<u64>,
+    pub gpus: Vec<Gpu>,
+}
+
+/// A graphics card with memory of its own, or one that is powered down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gpu {
+    pub name: String,
+    /// Used and total bytes; `None` while the card sleeps, since asking would wake it.
+    pub vram: Option<(u64, u64)>,
+}
+
+impl Gpu {
+    /// The marketing name without the brand: "Navi 48 [Radeon RX 9070/9070 XT]" is "RX 9070 series".
+    pub fn short_name(&self) -> String {
+        let name = self.name.split_once('[').map_or(self.name.as_str(), |(_, rest)| rest.trim_end_matches(']'));
+        let name = ["GeForce ", "Radeon "].iter().fold(name, |n, brand| n.strip_prefix(brand).unwrap_or(n));
+        let name = [" Max-Q", " Mobile"].iter().fold(name, |n, suffix| n.split(suffix).next().unwrap_or(n)).trim();
+        match name.split_once('/') {
+            Some((first, _)) if name.chars().count() > 14 => format!("{} series", first.trim()),
+            _ if name.is_empty() => "GPU".into(),
+            _ => name.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +94,42 @@ pub struct Snapshot {
     pub health: Option<crate::maintenance::Health>,
 }
 
+/// Prints `slot|state|used|total|name` per graphics card, in bytes. amdgpu reports
+/// its memory in sysfs, NVIDIA only through `nvidia-smi`; other drivers are skipped.
+/// Nothing here may wake a sleeping card: names come from udev (`lspci` reads the
+/// card itself), and `nvidia-smi` touches every NVIDIA card, so it only runs when
+/// none sleeps. A reading keeps a laptop card awake for about 20 seconds, so it is
+/// reused for 45, or frequent refreshes would never let the card sleep.
+const GPUS: &str = r#"nv=; nv_asleep=; nv_auto=
+for d in /sys/bus/pci/devices/*; do
+case "$(cat "$d/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+[ "$(basename "$(readlink "$d/driver")" 2>/dev/null)" = nvidia ] || continue
+[ "$(cat "$d/power/runtime_status" 2>/dev/null)" = suspended ] && nv_asleep=1
+[ "$(cat "$d/power/control" 2>/dev/null)" = auto ] && nv_auto=1
+nv=1
+done
+smi=
+if [ -n "$nv" ] && [ -z "$nv_asleep" ] && command -v nvidia-smi >/dev/null; then
+cache=; [ -n "$nv_auto" ] && [ -d "$XDG_RUNTIME_DIR" ] && cache=$XDG_RUNTIME_DIR/control-room-nvidia
+if [ -n "$cache" ] && [ -s "$cache" ] && [ $(($(date +%s) - $(stat -c %Y "$cache"))) -lt 45 ]; then smi=$(cat "$cache")
+else
+smi=$(timeout 8 nvidia-smi --query-gpu=pci.bus_id,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null) || smi=
+[ -n "$cache" ] && [ -n "$smi" ] && printf '%s\n' "$smi" > "$cache"
+fi
+fi
+for d in /sys/bus/pci/devices/*; do
+case "$(cat "$d/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+slot=${d##*/}; used=; total=; state=awake
+case "$(basename "$(readlink "$d/driver")" 2>/dev/null)" in
+amdgpu) total=$(cat "$d/mem_info_vram_total" 2>/dev/null); used=$(cat "$d/mem_info_vram_used" 2>/dev/null) ;;
+nvidia) read -r used total <<< "$(awk -F', *' -v s="$slot" 'tolower(substr($1, length($1) - 11)) == s && $3 + 0 > 0 {printf "%.0f %.0f", $2 * 1048576, $3 * 1048576}' <<< "$smi")" ;;
+*) continue ;;
+esac
+[ "$(cat "$d/power/runtime_status" 2>/dev/null)" = suspended ] && state=asleep
+echo "$slot|$state|$used|$total|$(udevadm info -q property -p "$d" 2>/dev/null | sed -n 's/^ID_MODEL_FROM_DATABASE=//p')"
+done
+"#;
+
 /// Builds one script that gathers everything in a single round trip.
 pub fn build_script(host: &Host, services: &[&Service], checks: &[&Check]) -> String {
     let mut s = r#"echo @@metrics
@@ -80,9 +137,8 @@ read l _ < /proc/loadavg; echo "load=$l"; echo "cores=$(nproc)"
 read u _ < /proc/uptime; echo "uptime_s=${u%.*}"
 awk '/^MemTotal/{print "mem_total_kb="$2}/^MemAvailable/{print "mem_avail_kb="$2}' /proc/meminfo
 for h in /sys/class/hwmon/hwmon*; do n=$(cat "$h/name" 2>/dev/null); case "$n" in k10temp|coretemp) echo "temp_mc=$(cat "$h/temp1_input" 2>/dev/null)"; break;; esac; done
-best=0; used=0; for c in /sys/class/drm/card*/device; do t=$(cat "$c/mem_info_vram_total" 2>/dev/null || echo 0); if [ "$t" -gt "$best" ]; then best=$t; used=$(cat "$c/mem_info_vram_used" 2>/dev/null || echo 0); fi; done
-[ "$best" -gt 0 ] && { echo "vram_total=$best"; echo "vram_used=$used"; }
-echo @@failed
+echo @@gpus
+__GPUS__echo @@failed
 systemctl --failed --plain --no-legend --no-pager 2>/dev/null | awk '{print "system "$1}'
 systemctl --user --failed --plain --no-legend --no-pager 2>/dev/null | awk '{print "user "$1}'
 echo @@discover
@@ -101,6 +157,7 @@ fi
 echo @@health
 cat __HEALTH__ 2>/dev/null
 "#
+    .replace("__GPUS__", GPUS)
     .replace("__PROPS__", PROPS)
     .replace("__HEALTH__", crate::maintenance::HEALTH_FILE);
     if !host.disks.is_empty() {
@@ -214,6 +271,7 @@ pub fn parse_output(output: &str, checks: &[&Check]) -> Snapshot {
         let body = &lines[start..end];
         match header {
             "@@metrics" => parse_metrics(body, &mut snap.metrics),
+            "@@gpus" => snap.metrics.gpus = body.iter().filter_map(|l| parse_gpu(l)).collect(),
             "@@failed" => {
                 snap.failed = body.iter().filter_map(|l| parse_scoped(l)).filter(|(_, unit)| !is_transient_app(unit)).collect();
             }
@@ -274,11 +332,20 @@ fn parse_metrics(body: &[&str], m: &mut Metrics) {
             "mem_total_kb" => m.mem_total_kb = value.parse().unwrap_or(0),
             "mem_avail_kb" => m.mem_avail_kb = value.parse().unwrap_or(0),
             "temp_mc" => m.temp_c = value.parse::<f32>().ok().map(|t| t / 1000.0),
-            "vram_total" => m.vram_total = value.parse().ok(),
-            "vram_used" => m.vram_used = value.parse().ok(),
             _ => {}
         }
     }
+}
+
+/// Cards whose memory can't be read are left out, unless they are asleep.
+fn parse_gpu(line: &str) -> Option<Gpu> {
+    let mut parts = line.splitn(5, '|').skip(1);
+    let (state, used, total, name) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let vram = match state {
+        "asleep" => None,
+        _ => Some((used.parse().ok()?, total.parse().ok().filter(|t| *t > 0)?)),
+    };
+    Some(Gpu { name: name.trim().to_string(), vram })
 }
 
 pub fn probe(host: &Host, registry: &Registry) -> Result<Snapshot, String> {
@@ -492,6 +559,27 @@ mod tests {
         for expected in ["b.timer", "podman-auto-update.service", "Memory", "Disk /mnt"] {
             assert!(titles.iter().any(|t| t == expected), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn every_gpu_is_listed_and_a_sleeping_one_has_no_numbers() {
+        let out = "@@gpus\n0000:64:00.0|asleep|||AD107M [GeForce RTX 4060 Max-Q / Mobile]\n\
+                   0000:66:00.0|awake|479498240|536870912|Strix [Radeon 880M / 890M]\n\
+                   0000:67:00.0|awake|||GA102 [GeForce RTX 3090]\n";
+        let gpus = parse_output(out, &[]).metrics.gpus;
+        assert_eq!(gpus.len(), 2, "a card with unreadable memory is skipped");
+        assert_eq!((gpus[0].short_name().as_str(), gpus[0].vram), ("RTX 4060", None));
+        assert_eq!((gpus[1].short_name().as_str(), gpus[1].vram), ("880M / 890M", Some((479498240, 536870912))));
+    }
+
+    #[test]
+    fn gpu_names_are_shortened() {
+        let short = |name: &str| Gpu { name: name.into(), vram: None }.short_name();
+        assert_eq!(short("Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]"), "RX 9070 series");
+        assert_eq!(short("Raphael [Radeon 610M]"), "610M");
+        assert_eq!(short("GA106M [GeForce RTX 3060 Mobile / Max-Q]"), "RTX 3060");
+        assert_eq!(short("Some Card"), "Some Card");
+        assert_eq!(short(""), "GPU");
     }
 
     #[test]

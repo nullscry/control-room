@@ -166,7 +166,9 @@ for card in /sys/class/drm/card[0-9]*; do
     sub=$(lspci -s "$slot" -v 2>/dev/null | awk -F': ' '/Subsystem/ {print $2; exit}'); echo ":Board=$sub"
     echo "d:Driver=$(drv "$dev")"
     echo "f:VBIOS=$(one "$dev/vbios_version")"
-    vram=$(one "$dev/mem_info_vram_total"); [ -n "$vram" ] && echo ":VRAM=$(gib "$vram")"
+    vram=$(one "$dev/mem_info_vram_total")
+    [ -z "$vram" ] && [ "$(drv "$dev")" = nvidia ] && vram=$(timeout 8 nvidia-smi -i "$slot" --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | awk '$1 + 0 > 0 {printf "%.0f", $1 * 1048576}')
+    [ -n "$vram" ] && echo ":VRAM=$(gib "$vram")"
     echo ":PCIe link=$(link "$dev")"
 done
 vulkaninfo --summary 2>/dev/null | awk -F' = ' '

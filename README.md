@@ -20,8 +20,9 @@ from one bash probe per host, run locally or over plain `ssh`.
 
 ## What it does
 
-- **Overview.** Every host at a glance: uptime, load, RAM, CPU temperature, VRAM and
-  disks, coloured green to amber to red, plus any failed unit or check.
+- **Overview.** Every host at a glance: uptime, load, RAM, CPU temperature, disks and
+  the memory of each AMD or NVIDIA graphics card, coloured green to amber to red, plus
+  any failed unit or check.
 - **Services.** The systemd units you list, system or user, with start, stop, restart,
   autostart, logs and a link to their web UI. Units you didn't list but installed
   yourself are detected and suggested.
