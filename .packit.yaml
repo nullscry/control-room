@@ -1,0 +1,14 @@
+# Publishing a GitHub release (tag v1.2.3) builds the RPM in COPR.
+# https://packit.dev/docs/configuration
+specfile_path: packaging/control-room.spec
+upstream_package_name: control-room
+downstream_package_name: control-room
+upstream_tag_template: v{version}
+
+jobs:
+  - job: copr_build
+    trigger: release
+    owner: nullscry
+    project: haberdasher
+    targets:
+      - fedora-stable-x86_64

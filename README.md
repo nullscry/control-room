@@ -61,7 +61,14 @@ from one bash probe per host, run locally or over plain `ssh`.
 
 ## Install
 
-Linux with systemd. Build with a recent stable Rust:
+On Fedora 44 or 45 (x86_64), from [COPR](https://copr.fedorainfracloud.org/coprs/nullscry/haberdasher/):
+
+```bash
+sudo dnf copr enable nullscry/haberdasher
+sudo dnf install control-room
+```
+
+On any other Linux with systemd, build it with Rust 1.95 or newer:
 
 ```bash
 git clone https://github.com/nullscry/control-room
@@ -96,6 +103,8 @@ Link them from the clone, so `git pull` updates them:
 ```bash
 ln -s "$PWD"/contrib/{update-all,clean-all,needs-restart} ~/.local/bin/
 ```
+
+The Fedora package puts them in `/usr/share/doc/control-room/contrib/`; link them from there instead.
 
 ## Configure
 
@@ -150,7 +159,8 @@ control-room --watch-network      scan once and notify about new devices (for a 
 control-room --notify             notify about hosts waiting for a restart (for a timer)
 ```
 
-`--watch-network` and `--notify` are meant for systemd user timers, for example:
+`--watch-network` and `--notify` are meant for systemd user timers, for example (with the
+Fedora package, use `/usr/bin/control-room`):
 
 ```ini
 # ~/.config/systemd/user/control-room-network.service

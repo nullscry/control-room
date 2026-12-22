@@ -18,6 +18,10 @@ Machine-specific notes, if any, are in `CLAUDE.local.md` (not committed).
 - `contrib/`: optional standalone scripts (`update-all`, `clean-all`,
   `needs-restart`), linked from `~/.local/bin`, not embedded. The Maintenance page
   parses `clean-all --report`, so change its keys and `parse_clean` together.
+- `packaging/control-room.spec`, `.packit.yaml`: publishing a GitHub release (tag
+  `v1.2.3`, same as the version in `Cargo.toml`) builds the RPM in the COPR project
+  `nullscry/haberdasher`. Libraries loaded at run time and the programs the app
+  calls are listed by hand in the spec.
 - `registry.example.toml`: sample hosts, services, actions and checks. The real
   one is `~/.config/control-room/registry.toml`; the example is embedded as the
   fallback and used by the tests. A check exits 0 ok, 1 warn, anything else
