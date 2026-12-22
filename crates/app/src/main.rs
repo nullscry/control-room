@@ -184,6 +184,35 @@ struct ControlRoom {
     hardware: HardwarePage,
     failure_logs: Arc<Mutex<HashMap<LogKey, FailureLog>>>,
     open_logs: HashSet<LogKey>,
+    logo: Option<egui::TextureHandle>,
+}
+
+fn logo_data() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../art/logo.png")).expect("logo.png is part of the build")
+}
+
+/// Shows the logo at this width, loading it the first time.
+fn logo(ui: &mut egui::Ui, slot: &mut Option<egui::TextureHandle>, width: f32) {
+    let texture = slot.get_or_insert_with(|| {
+        let data = logo_data();
+        let full = egui::ColorImage::from_rgba_unmultiplied([data.width as usize, data.height as usize], &data.rgba);
+        // Averaged down first: drawn this small, the full picture looks jagged.
+        const STEP: usize = 5;
+        let [w, h] = [full.width() / STEP, full.height() / STEP];
+        let average = |x: usize, y: usize| {
+            let mut sum = [0u32; 4];
+            for (dx, dy) in (0..STEP * STEP).map(|i| (i % STEP, i / STEP)) {
+                let pixel = full[(x * STEP + dx, y * STEP + dy)].to_array();
+                sum.iter_mut().zip(pixel).for_each(|(s, c)| *s += u32::from(c));
+            }
+            let [r, g, b, a] = sum.map(|s| (s / (STEP * STEP) as u32) as u8);
+            Color32::from_rgba_premultiplied(r, g, b, a)
+        };
+        let pixels = (0..w * h).map(|i| average(i % w, i / w)).collect();
+        ui.ctx().load_texture("logo", egui::ColorImage::new([w, h], pixels), egui::TextureOptions::LINEAR)
+    });
+    let size = texture.size_vec2();
+    ui.add(egui::Image::new(&*texture).fit_to_exact_size(egui::vec2(width, width * size.y / size.x)).alt_text("Control Room logo"));
 }
 
 impl ControlRoom {
@@ -250,6 +279,7 @@ impl ControlRoom {
             hardware: HardwarePage::new(),
             failure_logs: Arc::default(),
             open_logs: HashSet::new(),
+            logo: None,
         }
     }
 
@@ -434,7 +464,10 @@ impl ControlRoom {
             ui.add_space(4.0);
         });
         ui.add_space(10.0);
-        ui.label(RichText::new("CONTROL ROOM").strong().size(16.0).color(SKY));
+        ui.horizontal(|ui| {
+            logo(ui, &mut self.logo, 58.0);
+            ui.label(RichText::new("CONTROL ROOM").strong().size(16.0).color(SKY));
+        });
         ui.add_space(12.0);
         ui.selectable_value(&mut self.page, Page::Overview, "Overview");
         let hosts = self.registry.hosts.clone();
@@ -1370,7 +1403,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Control Room")
             .with_app_id("control-room")
-            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../../art/logo.png")).expect("logo.png is part of the build"))
+            .with_icon(logo_data())
             .with_inner_size([1120.0, 760.0])
             .with_min_inner_size([760.0, 480.0]),
         ..Default::default()
@@ -1742,6 +1775,7 @@ mod tests {
             hardware,
             failure_logs: Arc::default(),
             open_logs: HashSet::new(),
+            logo: None,
         };
         drop(ctx);
 
@@ -1757,6 +1791,7 @@ mod tests {
         ];
         for (name, page) in pages {
             app.page = page;
+            app.logo = None; // each harness has its own textures
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(1200.0, 700.0))
                 .with_theme(egui::Theme::Dark)
