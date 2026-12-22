@@ -1,5 +1,5 @@
 Name:           control-room
-Version:        0.1.2
+Version:        0.1.3
 Release:        1%{?dist}
 Summary:        Control panel for the services, checks and maintenance of a few Linux machines
 License:        MIT OR Apache-2.0
@@ -82,6 +82,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/control-room.desktop
 %{_datadir}/icons/hicolor/scalable/apps/control-room.svg
 
 %changelog
+* Tue Dec 22 2026 Bartu Sivri <nullscry@nullscry.com> - 0.1.3-1
+- Show the memory of every AMD and NVIDIA graphics card, without waking sleeping ones
+
 * Tue Dec 22 2026 Bartu Sivri <nullscry@nullscry.com> - 0.1.2-1
 - Show the logo in the sidebar
 - Update egui to 0.38 and other dependencies
