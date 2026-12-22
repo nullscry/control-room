@@ -3,6 +3,8 @@
 # control-room
 
 [![CI](https://github.com/nullscry/control-room/actions/workflows/ci.yml/badge.svg)](https://github.com/nullscry/control-room/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/nullscry/control-room)](https://github.com/nullscry/control-room/releases/latest)
+[![COPR build](https://copr.fedorainfracloud.org/coprs/nullscry/haberdasher/package/control-room/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/nullscry/haberdasher/package/control-room/)
 
 > Built with [Claude Code](https://claude.com/claude-code): I designed it and directed the work; Claude wrote most of the code.
 
