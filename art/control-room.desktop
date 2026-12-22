@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Control Room
+Comment=Services, checks and maintenance for your Linux machines
+Exec=control-room
+Icon=control-room
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=control-room

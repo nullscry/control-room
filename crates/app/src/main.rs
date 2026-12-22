@@ -1370,6 +1370,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Control Room")
             .with_app_id("control-room")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../../art/logo.png")).expect("logo.png is part of the build"))
             .with_inner_size([1120.0, 760.0])
             .with_min_inner_size([760.0, 480.0]),
         ..Default::default()

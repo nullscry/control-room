@@ -1,3 +1,5 @@
+<img src="art/logo.svg" alt="control-room logo: a spanner working on a glowing hat on an anvil, with cogs around it" width="220">
+
 # control-room
 
 [![CI](https://github.com/nullscry/control-room/actions/workflows/ci.yml/badge.svg)](https://github.com/nullscry/control-room/actions/workflows/ci.yml)
@@ -66,6 +68,13 @@ git clone https://github.com/nullscry/control-room
 cd control-room
 cargo build --release
 install -m755 target/release/control-room ~/.local/bin/
+```
+
+For an entry in the application menu:
+
+```bash
+install -Dm644 art/control-room.desktop -t ~/.local/share/applications/
+install -Dm644 art/logo.svg ~/.local/share/icons/hicolor/scalable/apps/control-room.svg
 ```
 
 Optional tools light up more of the app: `smartctl`, `jq` and `btrfs` for disk health,
